@@ -512,6 +512,10 @@ func mergeHarness(base, over *HarnessConfig) *HarnessConfig {
 		*out = *base
 	}
 	if over.Type != "" {
+		if base != nil && base.Type != "" && !strings.EqualFold(base.Type, over.Type) {
+			out.Model = ""
+			out.Auth = nil
+		}
 		out.Type = over.Type
 	}
 	if over.Model != "" {
@@ -559,6 +563,9 @@ func mergeGhAw(base, over *GhAwExtension) *GhAwExtension {
 	}
 	if len(over.Imports) > 0 {
 		out.Imports = append(append([]any{}, out.Imports...), over.Imports...)
+	}
+	if len(over.PreSteps) > 0 {
+		out.PreSteps = append(append([]map[string]any{}, out.PreSteps...), over.PreSteps...)
 	}
 	if len(over.SafeOutputs) > 0 {
 		if out.SafeOutputs == nil {

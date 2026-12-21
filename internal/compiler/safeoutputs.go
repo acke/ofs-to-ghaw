@@ -29,8 +29,8 @@ func CompileSafeOutputs(eff *ofs.EffectiveConfig, isPR bool, needsThreatEngine b
 		role = eff.Worker.WorkerRole
 	}
 
-	// Only add role defaults if the user did not override safe-outputs explicitly.
-	hasExplicitWrite := eff.XGhAw != nil && len(eff.XGhAw.SafeOutputs) > 0
+	// Only add role defaults if the user did not declare explicit write safe-outputs.
+	hasExplicitWrite := eff.XGhAw != nil && hasExplicitWriteOutput(eff.XGhAw.SafeOutputs)
 	if !hasExplicitWrite {
 		switch role {
 		case "review":
@@ -76,6 +76,28 @@ func NeedsEditTools(safeOutputs map[string]any) bool {
 	}
 	if _, ok := safeOutputs["push-to-pull-request-branch"]; ok {
 		return true
+	}
+	return false
+}
+
+// hasExplicitWriteOutput reports whether an x-gh-aw.safe-outputs map configures
+// at least one actual write output (as opposed to housekeeping/auth settings
+// like threat-detection, noop, github-app, or report-* toggles).
+func hasExplicitWriteOutput(so map[string]any) bool {
+	for k, v := range so {
+		switch k {
+		case "threat-detection", "noop", "github-app",
+			"report-failure-as-issue", "report-failed-jobs",
+			"report-incomplete", "report-missing-tool", "report-missing-data":
+			continue
+		case "create-issue":
+			if b, ok := v.(bool); ok && !b {
+				continue
+			}
+			return true
+		default:
+			return true
+		}
 	}
 	return false
 }

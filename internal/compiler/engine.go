@@ -25,12 +25,14 @@ func CompileEngine(source string, eff *ofs.EffectiveConfig, defaultEngine string
 		defaultEngine = "claude"
 	}
 
-	// Explicit x-gh-aw.engine override wins completely.
+	// Full x-gh-aw.engine override (when it declares its own id) wins completely.
 	if eff.XGhAw != nil && len(eff.XGhAw.Engine) > 0 {
-		for k, v := range eff.XGhAw.Engine {
-			res.Engine[k] = v
+		if _, hasID := eff.XGhAw.Engine["id"]; hasID {
+			for k, v := range eff.XGhAw.Engine {
+				res.Engine[k] = v
+			}
+			return res
 		}
-		return res
 	}
 
 	harnessType := ""
@@ -76,6 +78,9 @@ func CompileEngine(source string, eff *ofs.EffectiveConfig, defaultEngine string
 	if model != "" {
 		res.Engine["model"] = model
 	}
+	if eff.Harness != nil && len(eff.Harness.Auth) > 0 {
+		res.Engine["auth"] = eff.Harness.Auth
+	}
 
 	// OpenAI-compatible Fireworks models on Pi require base URL + network host.
 	if engineID == "pi" && strings.HasPrefix(model, "fireworks/") {
@@ -88,6 +93,13 @@ func CompileEngine(source string, eff *ofs.EffectiveConfig, defaultEngine string
 		}
 		res.ExtraHosts = append(res.ExtraHosts, "api.fireworks.ai")
 		res.NeedsThreatE = true
+	}
+
+	// Partial x-gh-aw.engine overrides (e.g. custom env for Doppler keys) merge on top.
+	if eff.XGhAw != nil && len(eff.XGhAw.Engine) > 0 {
+		for k, v := range eff.XGhAw.Engine {
+			res.Engine[k] = v
+		}
 	}
 
 	return res

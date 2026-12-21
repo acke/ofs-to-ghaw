@@ -24,7 +24,7 @@ Compiler from [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-fa
 - `runners/<name>.yaml` (`platform` → `runs-on`, `setupCommands` → `steps`).
 - `webhooks/<name>.yaml` (validated; external triggers compile to `repository_dispatch` + `workflow_dispatch`).
 - `scorers/<slug>/scorer.md` (compiled when `--scorers` is set).
-- `x-gh-aw:` extension key (valid per OFS `^x-` patternProperties) for `gh-aw`-specific fields (`safe-outputs`, `environment`, `permissions`, `timeout-minutes`, `max-ai-credits`, `concurrency`, `imports`, `tools`, `engine`, `jobs`, `runs-on`, `fork-guard`, `protected-files`, `if`).
+- `x-gh-aw:` extension key (valid per OFS `^x-` patternProperties) for `gh-aw`-specific fields (`safe-outputs`, `environment`, `permissions`, `timeout-minutes`, `max-ai-credits`, `concurrency`, `imports`, `pre-steps`, `tools`, `engine`, `jobs`, `runs-on`, `fork-guard`, `protected-files`, `if`). `harness.auth` passes through to `engine.auth`.
 
 ### File Layout
 - `cmd/ofs-to-ghaw/main.go` — CLI entry point.

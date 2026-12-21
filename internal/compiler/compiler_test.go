@@ -128,3 +128,112 @@ func TestEndToEndGhAwCompile(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessAuthPreStepsAndThreatDetectionOverride(t *testing.T) {
+	bundle := &ofs.FactoryBundle{
+		Factory: ofs.Factory{
+			SchemaVersion: "0.2.0",
+			Name:          "raik-test",
+			Repositories:  []ofs.Repository{{Owner: "acme", Name: "app"}},
+			WorkerDefaults: &ofs.WorkerDefaults{
+				Harness: &ofs.HarnessConfig{
+					Type: "claude-code",
+					Auth: map[string]any{
+						"type":     "github-oidc",
+						"provider": "anthropic",
+					},
+				},
+			},
+		},
+		Workers: map[string]*ofs.Worker{
+			"foreman":  {Slug: "foreman", WorkerRole: "foreman"},
+			"reviewer": {Slug: "reviewer", WorkerRole: "review"},
+		},
+		Automations: map[string]*ofs.Automation{
+			"ai-review": {
+				Slug:   "ai-review",
+				Worker: "reviewer",
+				Triggers: []ofs.Trigger{{
+					Provider: "github",
+					Event:    "pull_request_labeled",
+					Filter:   map[string]any{"label": "raik"},
+				}},
+			},
+			"ai-review-pi": {
+				Slug:   "ai-review-pi",
+				Worker: "reviewer",
+				Harness: &ofs.HarnessConfig{
+					Type:  "pi",
+					Model: "fireworks/accounts/fireworks/models/glm-5p3",
+				},
+				Triggers: []ofs.Trigger{{
+					Provider: "github",
+					Event:    "pull_request_labeled",
+					Filter:   map[string]any{"label": "raik-pi"},
+				}},
+				XGhAw: &ofs.GhAwExtension{
+					PreSteps: []map[string]any{{
+						"name": "Fetch key",
+						"id":   "fireworks_key",
+						"run":  "echo key=test",
+					}},
+					Engine: map[string]any{
+						"env": map[string]string{
+							"OPENAI_BASE_URL": "https://api.fireworks.ai/inference/v1",
+							"CODEX_API_KEY":   "${{ steps.fireworks_key.outputs.key }}",
+							"OPENAI_API_KEY":  "${{ steps.fireworks_key.outputs.key }}",
+						},
+					},
+					SafeOutputs: map[string]any{
+						"threat-detection": map[string]any{
+							"report-as-issue": false,
+							"engine": map[string]any{
+								"id":    "claude",
+								"model": "detection",
+								"auth": map[string]any{
+									"type":     "github-oidc",
+									"provider": "anthropic",
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	res, err := compiler.Compile(bundle, compiler.Options{DefaultEngine: "claude"})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	byName := make(map[string]string, len(res.Files))
+	for _, f := range res.Files {
+		byName[f.RelPath] = f.Content
+	}
+
+	// Claude review inherits harness.auth into engine.auth.
+	rev := byName["ai-review.md"]
+	if !strings.Contains(rev, "type: github-oidc") || !strings.Contains(rev, "provider: anthropic") {
+		t.Errorf("ai-review.md missing engine.auth from harness.auth:\n%s", rev)
+	}
+
+	// Pi review gets pre-steps, keeps pi/fireworks fields + custom env, does not
+	// inherit Claude's harness.auth on engine, and keeps review role safe-outputs
+	// despite overriding threat-detection.
+	pi := byName["ai-review-pi.md"]
+	for _, want := range []string{
+		"pre-steps:",
+		"id: fireworks_key",
+		"id: pi",
+		"model-provider: openai",
+		"api.fireworks.ai",
+		"steps.fireworks_key.outputs.key",
+		"create-pull-request-review-comment:",
+		"submit-pull-request-review:",
+		"model: detection",
+	} {
+		if !strings.Contains(pi, want) {
+			t.Errorf("ai-review-pi.md missing %q:\n%s", want, pi)
+		}
+	}
+}

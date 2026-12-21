@@ -208,6 +208,10 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 		fm["imports"] = eff.XGhAw.Imports
 	}
 
+	if eff.XGhAw != nil && len(eff.XGhAw.PreSteps) > 0 {
+		fm["pre-steps"] = eff.XGhAw.PreSteps
+	}
+
 	// Runner platform -> runs-on, setupCommands -> steps
 	if runsOn := resolveRunsOn(eff); runsOn != "" && runsOn != "ubuntu-latest" {
 		fm["runs-on"] = runsOn

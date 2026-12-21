@@ -263,6 +263,7 @@ type GhAwExtension struct {
 	MaxAICredits   *int              `yaml:"max-ai-credits,omitempty"`
 	Concurrency    map[string]any    `yaml:"concurrency,omitempty"`
 	Imports        []any             `yaml:"imports,omitempty"`
+	PreSteps       []map[string]any  `yaml:"pre-steps,omitempty"`
 	SafeOutputs    map[string]any    `yaml:"safe-outputs,omitempty"`
 	Tools          map[string]any    `yaml:"tools,omitempty"`
 	Engine         map[string]any    `yaml:"engine,omitempty"`
