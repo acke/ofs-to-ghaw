@@ -11,12 +11,22 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Load parses an Open Factory Spec (v0.2.0) directory into a FactoryBundle.
+// Load parses an Open Factory Spec (v0.2.0) directory into a FactoryBundle,
+// resolving any local `extends:` parent factories first.
 func Load(rootDir string) (*FactoryBundle, error) {
+	return loadWithVisited(rootDir, make(map[string]bool))
+}
+
+func loadWithVisited(rootDir string, visited map[string]bool) (*FactoryBundle, error) {
 	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve factory root: %w", err)
 	}
+	if visited[absRoot] {
+		return nil, fmt.Errorf("cyclic extends detected involving %s", absRoot)
+	}
+	visited[absRoot] = true
+	defer delete(visited, absRoot)
 
 	b := &FactoryBundle{
 		RootDir:     absRoot,
@@ -60,7 +70,31 @@ func Load(rootDir string) (*FactoryBundle, error) {
 		return nil, err
 	}
 
-	return b, nil
+	extPaths, err := parseExtendsPaths(b.Factory.Extends)
+	if err != nil {
+		return nil, fmt.Errorf("factory.yaml extends: %w", err)
+	}
+	if len(extPaths) == 0 {
+		return b, nil
+	}
+
+	var merged *FactoryBundle
+	for _, rel := range extPaths {
+		parentDir, err := resolveExtendsPath(absRoot, rel)
+		if err != nil {
+			return nil, fmt.Errorf("resolve extends %q: %w", rel, err)
+		}
+		parent, err := loadWithVisited(parentDir, visited)
+		if err != nil {
+			return nil, fmt.Errorf("load extended factory %q: %w", rel, err)
+		}
+		if merged == nil {
+			merged = parent
+		} else {
+			merged = mergeBundles(merged, parent)
+		}
+	}
+	return mergeBundles(merged, b), nil
 }
 
 // ParseFrontmatter splits a Markdown file with optional leading YAML frontmatter.

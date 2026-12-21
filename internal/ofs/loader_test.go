@@ -1,6 +1,7 @@
 package ofs_test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,5 +66,141 @@ func TestValidateRejectsMultipleForemen(t *testing.T) {
 	issues := ofs.Validate(b)
 	if !ofs.HasErrors(issues) {
 		t.Fatal("expected error for 2 foremen, got none")
+	}
+}
+
+func TestExtendsTeamOverlay(t *testing.T) {
+	root := t.TempDir()
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Base factory
+	mustWrite("base/factory.yaml", `schemaVersion: "0.2.0"
+name: base-raik
+repositories:
+  - owner: example
+    name: template
+workerDefaults:
+  harness:
+    type: claude-code
+x-gh-aw:
+  max-ai-credits: 250
+`)
+	mustWrite("base/workers/foreman/worker.md", `---
+workerRole: foreman
+---
+Coordinate.
+`)
+	mustWrite("base/workers/reviewer/worker.md", `---
+workerRole: review
+description: Shared reviewer
+---
+## Steps
+1. Check diff.
+`)
+	mustWrite("base/automations/ai-review/automation.md", `---
+displayName: AI review
+worker: reviewer
+triggers:
+  - provider: github
+    event: pull_request_labeled
+    filter:
+      label: raik
+---
+Review the PR.
+`)
+	mustWrite("base/automations/ai-review-pi/automation.md", `---
+displayName: AI review Pi
+worker: reviewer
+harness:
+  type: pi
+  model: fireworks/accounts/fireworks/models/glm-5p3
+triggers:
+  - provider: github
+    event: pull_request_labeled
+    filter:
+      label: raik-pi
+---
+Review the PR.
+`)
+
+	// Team overlay extending ../base
+	mustWrite("team-a/factory.yaml", `extends: ../base
+name: team-a-raik
+repositories:
+  - owner: acme
+    name: service-a
+`)
+	mustWrite("team-a/workers/reviewer/worker.md", `## Scope
+Review only services/a/.
+`)
+	mustWrite("team-a/workers/reviewer/skills/team-rules/SKILL.md", `---
+name: team-rules
+---
+Always check error wrapping.
+`)
+	mustWrite("team-a/automations/ai-review-pi/automation.md", `---
+enabled: false
+---
+`)
+
+	bundle, err := ofs.Load(filepath.Join(root, "team-a"))
+	if err != nil {
+		t.Fatalf("Load team-a: %v", err)
+	}
+	if issues := ofs.Validate(bundle); ofs.HasErrors(issues) {
+		for _, iss := range issues {
+			t.Errorf("validation issue: %s", iss)
+		}
+	}
+
+	if bundle.Factory.Name != "team-a-raik" {
+		t.Errorf("got name %q, want team-a-raik", bundle.Factory.Name)
+	}
+	if len(bundle.Factory.Repositories) != 1 || bundle.Factory.Repositories[0].Name != "service-a" {
+		t.Errorf("repositories not overridden: %+v", bundle.Factory.Repositories)
+	}
+	if bundle.Foreman() == nil {
+		t.Fatal("expected inherited foreman worker")
+	}
+
+	rev := bundle.Workers["reviewer"]
+	if rev == nil {
+		t.Fatal("missing reviewer worker")
+	}
+	if rev.WorkerRole != "review" {
+		t.Errorf("got workerRole %q, want review", rev.WorkerRole)
+	}
+	if !strings.Contains(rev.Body, "## Scope") || !strings.Contains(rev.Body, "## Steps") {
+		t.Errorf("expected merged Scope + Steps in reviewer body, got:\n%s", rev.Body)
+	}
+	if rev.Skills["team-rules"] == nil {
+		t.Error("expected team-rules skill on reviewer")
+	}
+
+	if bundle.Automations["ai-review"] == nil {
+		t.Fatal("expected inherited ai-review automation")
+	}
+	pi := bundle.Automations["ai-review-pi"]
+	if pi == nil || pi.Enabled == nil || *pi.Enabled {
+		t.Fatalf("expected ai-review-pi to be disabled by overlay, got %+v", pi)
+	}
+	if pi.Worker != "reviewer" || pi.Body != "Review the PR." {
+		t.Errorf("expected ai-review-pi to inherit worker and body, got worker=%q body=%q", pi.Worker, pi.Body)
+	}
+
+	// Cycle detection
+	mustWrite("cycle-a/factory.yaml", "extends: ../cycle-b\nname: a\n")
+	mustWrite("cycle-b/factory.yaml", "extends: ../cycle-a\nname: b\n")
+	if _, err := ofs.Load(filepath.Join(root, "cycle-a")); err == nil || !strings.Contains(err.Error(), "cyclic extends") {
+		t.Errorf("expected cyclic extends error, got %v", err)
 	}
 }
