@@ -1,0 +1,70 @@
+schemaVersion: "0.2.0"
+name: acme-engineering
+description: Example Open Factory Spec (v0.2.0) software factory compiled to GitHub Agentic Workflows (gh-aw).
+
+codeForges:
+  - github
+
+repositories:
+  - owner: acme-org
+    name: storefront
+
+secrets:
+  - ANTHROPIC_API_KEY
+
+networkPolicy:
+  allowedHosts:
+    - proxy.golang.org
+
+workerDefaults:
+  harness:
+    type: claude-code
+  runner: linux-go
+
+scorerDefaults:
+  model: claude-haiku-4-5
+
+blueprint:
+  worker: foreman
+  start:
+    to: triage
+  stages:
+    triage:
+      worker: foreman
+      inputs: Unresolved review comments, PR diff, and base-branch conventions.
+      outputs: Classified thread list (fix, skip, ask, none).
+      prompt: Triage every unresolved thread; respect author decisions on bot comments and leave human-to-human discussions open.
+      to:
+        - stage: implement
+          when: At least one actionable fix exists outside protected paths.
+        - stage: verify
+          when: Only verification or reporting is needed.
+    implement:
+      worker: autofix
+      inputs: Actionable fix items and repository conventions.
+      outputs: Minimal patch fixing only flagged items.
+      prompt: Apply minimal fixes for flagged items, run unit tests and linters, and self-review up to 3 iterations.
+      gates:
+        protected_path_approval:
+          when: A requested fix touches a protected config file or dependency manifest.
+          prompt: Confirm whether an automated agent may modify this protected file.
+          outputs: "'approved' or 'skip'"
+      to: verify
+    verify:
+      worker: reviewer
+      inputs: Candidate patch and test output.
+      outputs: Verification summary and thread replies.
+      prompt: Confirm tests pass and no blocking issues were introduced before publishing.
+      to: end
+
+x-gh-aw:
+  max-ai-credits: 250
+  fork-guard: true
+  protected-files:
+    - ".github/**"
+    - ".agents/**"
+    - "**/AGENTS.md"
+    - "**/CLAUDE.md"
+    - "**/go.mod"
+    - "**/go.sum"
+    - "**/package-lock.json"

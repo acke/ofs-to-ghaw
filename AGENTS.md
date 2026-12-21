@@ -1,0 +1,33 @@
+# ofs-to-ghaw
+
+Compiler from [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-factory-spec) to [GitHub Agentic Workflows (`gh-aw`)](https://github.github.com/gh-aw/).
+
+## Contract
+
+### CLI
+- `ofs-to-ghaw validate [--strict] [factory-dir]` — loads an OFS v0.2.0 directory and validates structural and cross-file invariants. Exit 0 on pass, 1 on error, 2 on bad flags.
+- `ofs-to-ghaw compile [flags] [factory-dir]` — validates and emits `gh-aw` `.md` workflow files.
+  - `--out DIR` (default `.github/workflows`): output directory.
+  - `--default-engine ID` (default `claude`): fallback `gh-aw` engine (`claude`, `codex`, `copilot`, `gemini`, `pi`).
+  - `--fork-guard` (default `true`): adds `github.event.pull_request.head.repo.full_name == github.repository` to PR workflows.
+  - `--scorers` (default `false`): also compiles `scorers/<slug>/scorer.md` to `workflow_run` evaluation workflows.
+  - `--prefix STR` (default `""`): filename prefix for generated `.md` files.
+  - `--gh-aw-compile` (default `false`): invokes `gh aw compile` on generated workflows after writing.
+  - `--strict` (default `false`): treat validation warnings as errors.
+- `ofs-to-ghaw version` — prints CLI version.
+
+### OFS v0.2.0 Support
+- `factory.yaml`: `schemaVersion`, `name`, `description`, `repositories`, `secrets`, `mcpServers`, `hooks`, `networkPolicy`, `cloudProviders`, `workerDefaults` / `agentDefaults`, `scorerDefaults`, `blueprint`, `x-gh-aw`.
+- `workers/<name>/worker.md` + `workers/<name>/skills/<skill>/SKILL.md` (OFS §4 inheritance and skill shadowing over `skills/<skill>/SKILL.md`).
+- `automations/<name>/automation.md` (`enabled`, `worker`, `stage`, `model`, `harness`, `runner`, `secrets`, `mcpServers`, `triggers`, `x-gh-aw`).
+- `stages/<name>.md` + `factory.yaml` `blueprint` (stages, natural-language transitions, human gates).
+- `runners/<name>.yaml` (`platform` → `runs-on`, `setupCommands` → `steps`).
+- `webhooks/<name>.yaml` (validated; external triggers compile to `repository_dispatch` + `workflow_dispatch`).
+- `scorers/<slug>/scorer.md` (compiled when `--scorers` is set).
+- `x-gh-aw:` extension key (valid per OFS `^x-` patternProperties) for `gh-aw`-specific fields (`safe-outputs`, `environment`, `permissions`, `timeout-minutes`, `max-ai-credits`, `concurrency`, `imports`, `tools`, `engine`, `jobs`, `runs-on`, `fork-guard`, `protected-files`, `if`).
+
+### File Layout
+- `cmd/ofs-to-ghaw/main.go` — CLI entry point.
+- `internal/ofs/` — OFS v0.2.0 types, directory loader, §4 inheritance resolver, and invariant validator.
+- `internal/compiler/` — trigger, engine, safe-output, and `gh-aw` markdown compiler.
+- `examples/acme-factory/` — complete OFS v0.2.0 example verified end-to-end with `gh aw compile`.

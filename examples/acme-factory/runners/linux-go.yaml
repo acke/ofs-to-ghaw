@@ -1,0 +1,4 @@
+description: Standard Linux runner for Go services.
+platform: linux
+setupCommands:
+  - go version

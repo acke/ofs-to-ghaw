@@ -1,0 +1,4 @@
+authMode: hmac
+signatureScheme: sha256
+secretName: PAGER_WEBHOOK_SECRET
+enabled: true

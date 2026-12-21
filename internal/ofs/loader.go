@@ -1,0 +1,603 @@
+package ofs
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Load parses an Open Factory Spec (v0.2.0) directory into a FactoryBundle.
+func Load(rootDir string) (*FactoryBundle, error) {
+	absRoot, err := filepath.Abs(rootDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve factory root: %w", err)
+	}
+
+	b := &FactoryBundle{
+		RootDir:     absRoot,
+		Workers:     make(map[string]*Worker),
+		Automations: make(map[string]*Automation),
+		Runners:     make(map[string]*Runner),
+		Webhooks:    make(map[string]*Webhook),
+		Scorers:     make(map[string]*Scorer),
+		Stages:      make(map[string]*StageFile),
+		Skills:      make(map[string]*Skill),
+	}
+
+	factoryPath := filepath.Join(absRoot, "factory.yaml")
+	rawFactory, err := os.ReadFile(factoryPath)
+	if err != nil {
+		return nil, fmt.Errorf("read factory.yaml: %w", err)
+	}
+	if err := yaml.Unmarshal(rawFactory, &b.Factory); err != nil {
+		return nil, fmt.Errorf("parse factory.yaml: %w", err)
+	}
+
+	if err := loadSkillsDir(filepath.Join(absRoot, "skills"), b.Skills); err != nil {
+		return nil, err
+	}
+	if err := loadWorkers(absRoot, b); err != nil {
+		return nil, err
+	}
+	if err := loadAutomations(absRoot, b); err != nil {
+		return nil, err
+	}
+	if err := loadRunners(absRoot, b); err != nil {
+		return nil, err
+	}
+	if err := loadWebhooks(absRoot, b); err != nil {
+		return nil, err
+	}
+	if err := loadScorers(absRoot, b); err != nil {
+		return nil, err
+	}
+	if err := loadStages(absRoot, b); err != nil {
+		return nil, err
+	}
+
+	return b, nil
+}
+
+// ParseFrontmatter splits a Markdown file with optional leading YAML frontmatter.
+func ParseFrontmatter(data []byte) (frontmatter []byte, body string, err error) {
+	trimmed := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	if !bytes.HasPrefix(trimmed, []byte("---\n")) && !bytes.HasPrefix(trimmed, []byte("---\r\n")) {
+		return nil, strings.TrimSpace(string(trimmed)), nil
+	}
+
+	lines := strings.Split(string(trimmed), "\n")
+	endIdx := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			endIdx = i
+			break
+		}
+	}
+	if endIdx == -1 {
+		return nil, "", fmt.Errorf("unterminated YAML frontmatter")
+	}
+
+	fm := strings.Join(lines[1:endIdx], "\n")
+	rest := strings.TrimSpace(strings.Join(lines[endIdx+1:], "\n"))
+	return []byte(fm), rest, nil
+}
+
+func loadSkillsDir(dir string, out map[string]*Skill) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read skills dir %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		skillPath := filepath.Join(dir, e.Name(), "SKILL.md")
+		data, err := os.ReadFile(skillPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("read skill %s: %w", skillPath, err)
+		}
+		fm, body, err := ParseFrontmatter(data)
+		if err != nil {
+			return fmt.Errorf("parse skill %s: %w", skillPath, err)
+		}
+		s := &Skill{Name: e.Name(), Path: skillPath, Body: body}
+		if len(fm) > 0 {
+			if err := yaml.Unmarshal(fm, s); err != nil {
+				return fmt.Errorf("unmarshal skill %s: %w", skillPath, err)
+			}
+		}
+		if s.Name == "" {
+			s.Name = e.Name()
+		}
+		out[s.Name] = s
+	}
+	return nil
+}
+
+func loadWorkers(root string, b *FactoryBundle) error {
+	dir := filepath.Join(root, "workers")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read workers dir: %w", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		wPath := filepath.Join(dir, e.Name(), "worker.md")
+		data, err := os.ReadFile(wPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("read worker %s: %w", wPath, err)
+		}
+		fm, body, err := ParseFrontmatter(data)
+		if err != nil {
+			return fmt.Errorf("parse worker %s: %w", wPath, err)
+		}
+		w := &Worker{
+			Slug:   e.Name(),
+			Path:   wPath,
+			Body:   body,
+			Skills: make(map[string]*Skill),
+		}
+		if len(fm) > 0 {
+			if err := yaml.Unmarshal(fm, w); err != nil {
+				return fmt.Errorf("unmarshal worker %s: %w", wPath, err)
+			}
+		}
+		if err := loadSkillsDir(filepath.Join(dir, e.Name(), "skills"), w.Skills); err != nil {
+			return err
+		}
+		b.Workers[w.Slug] = w
+	}
+	return nil
+}
+
+func loadAutomations(root string, b *FactoryBundle) error {
+	dir := filepath.Join(root, "automations")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read automations dir: %w", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		aPath := filepath.Join(dir, e.Name(), "automation.md")
+		data, err := os.ReadFile(aPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("read automation %s: %w", aPath, err)
+		}
+		fm, body, err := ParseFrontmatter(data)
+		if err != nil {
+			return fmt.Errorf("parse automation %s: %w", aPath, err)
+		}
+		a := &Automation{Slug: e.Name(), Path: aPath, Body: body}
+		if len(fm) > 0 {
+			if err := yaml.Unmarshal(fm, a); err != nil {
+				return fmt.Errorf("unmarshal automation %s: %w", aPath, err)
+			}
+		}
+		b.Automations[a.Slug] = a
+	}
+	return nil
+}
+
+func loadRunners(root string, b *FactoryBundle) error {
+	dir := filepath.Join(root, "runners")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read runners dir: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || (!strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml")) {
+			continue
+		}
+		rPath := filepath.Join(dir, e.Name())
+		data, err := os.ReadFile(rPath)
+		if err != nil {
+			return fmt.Errorf("read runner %s: %w", rPath, err)
+		}
+		slug := strings.TrimSuffix(strings.TrimSuffix(e.Name(), ".yaml"), ".yml")
+		r := &Runner{Slug: slug, Path: rPath}
+		if err := yaml.Unmarshal(data, r); err != nil {
+			return fmt.Errorf("unmarshal runner %s: %w", rPath, err)
+		}
+		b.Runners[r.Slug] = r
+	}
+	return nil
+}
+
+func loadWebhooks(root string, b *FactoryBundle) error {
+	dir := filepath.Join(root, "webhooks")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read webhooks dir: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || (!strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml")) {
+			continue
+		}
+		wPath := filepath.Join(dir, e.Name())
+		data, err := os.ReadFile(wPath)
+		if err != nil {
+			return fmt.Errorf("read webhook %s: %w", wPath, err)
+		}
+		slug := strings.TrimSuffix(strings.TrimSuffix(e.Name(), ".yaml"), ".yml")
+		wh := &Webhook{Slug: slug, Path: wPath}
+		if err := yaml.Unmarshal(data, wh); err != nil {
+			return fmt.Errorf("unmarshal webhook %s: %w", wPath, err)
+		}
+		b.Webhooks[wh.Slug] = wh
+	}
+	return nil
+}
+
+func loadScorers(root string, b *FactoryBundle) error {
+	dir := filepath.Join(root, "scorers")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read scorers dir: %w", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		sPath := filepath.Join(dir, e.Name(), "scorer.md")
+		data, err := os.ReadFile(sPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("read scorer %s: %w", sPath, err)
+		}
+		fm, body, err := ParseFrontmatter(data)
+		if err != nil {
+			return fmt.Errorf("parse scorer %s: %w", sPath, err)
+		}
+		sc := &Scorer{Slug: e.Name(), Path: sPath, Body: body}
+		if len(fm) > 0 {
+			if err := yaml.Unmarshal(fm, sc); err != nil {
+				return fmt.Errorf("unmarshal scorer %s: %w", sPath, err)
+			}
+		}
+		b.Scorers[sc.Slug] = sc
+	}
+	return nil
+}
+
+func loadStages(root string, b *FactoryBundle) error {
+	dir := filepath.Join(root, "stages")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read stages dir: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		sPath := filepath.Join(dir, e.Name())
+		data, err := os.ReadFile(sPath)
+		if err != nil {
+			return fmt.Errorf("read stage %s: %w", sPath, err)
+		}
+		name := strings.TrimSuffix(e.Name(), ".md")
+		b.Stages[name] = &StageFile{
+			Name: name,
+			Path: sPath,
+			Body: strings.TrimSpace(string(data)),
+		}
+	}
+	return nil
+}
+
+// Foreman returns the unique worker with workerRole == "foreman", or nil if none.
+func (b *FactoryBundle) Foreman() *Worker {
+	for _, w := range b.Workers {
+		if w.WorkerRole == "foreman" {
+			return w
+		}
+	}
+	return nil
+}
+
+// ResolveAutomation resolves OFS §4 inheritance (factory -> workerDefaults -> worker -> automation).
+func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
+	eff := &EffectiveConfig{
+		MCPServers: make(map[string]MCPServerEntry),
+	}
+
+	// 1. Factory top-level defaults
+	eff.Secrets = unionStrings(eff.Secrets, b.Factory.Secrets)
+	mergeMCP(eff.MCPServers, b.Factory.MCPServers)
+	if b.Factory.NetworkPolicy != nil {
+		eff.NetworkPolicy = b.Factory.NetworkPolicy
+	}
+	eff.XGhAw = mergeGhAw(eff.XGhAw, b.Factory.XGhAw)
+
+	// 2. workerDefaults (or legacy agentDefaults alias)
+	wd := b.Factory.WorkerDefaults
+	if wd == nil {
+		wd = b.Factory.AgentDefaults
+	}
+	var runnerName string
+	if wd != nil {
+		if wd.Model != "" {
+			eff.Model = wd.Model
+		}
+		eff.Harness = mergeHarness(eff.Harness, wd.Harness)
+		if wd.Runner != "" {
+			runnerName = wd.Runner
+		}
+		eff.Secrets = unionStrings(eff.Secrets, wd.Secrets)
+		mergeMCP(eff.MCPServers, wd.MCPServers)
+		if wd.NetworkPolicy != nil {
+			eff.NetworkPolicy = wd.NetworkPolicy
+		}
+		eff.XGhAw = mergeGhAw(eff.XGhAw, wd.XGhAw)
+	}
+
+	// 3. Target worker (defaults to foreman per OFS §5.4)
+	wName := a.Worker
+	var w *Worker
+	if wName != "" {
+		w = b.Workers[wName]
+	} else {
+		w = b.Foreman()
+	}
+	eff.Worker = w
+	if w != nil {
+		if w.Model != "" {
+			eff.Model = w.Model
+		}
+		eff.Harness = mergeHarness(eff.Harness, w.Harness)
+		if w.Runner != "" {
+			runnerName = w.Runner
+		}
+		eff.Secrets = unionStrings(eff.Secrets, w.Secrets)
+		mergeMCP(eff.MCPServers, w.MCPServers)
+		if w.NetworkPolicy != nil {
+			eff.NetworkPolicy = w.NetworkPolicy
+		}
+		eff.XGhAw = mergeGhAw(eff.XGhAw, w.XGhAw)
+	}
+
+	// 4. Automation-level overrides
+	if a.Model != "" {
+		eff.Model = a.Model
+	}
+	eff.Harness = mergeHarness(eff.Harness, a.Harness)
+	if a.Runner != "" {
+		runnerName = a.Runner
+	}
+	eff.Secrets = unionStrings(eff.Secrets, a.Secrets)
+	mergeMCP(eff.MCPServers, a.MCPServers)
+	eff.XGhAw = mergeGhAw(eff.XGhAw, a.XGhAw)
+
+	if runnerName != "" {
+		eff.Runner = b.Runners[runnerName]
+		if eff.Runner != nil {
+			eff.XGhAw = mergeGhAw(eff.XGhAw, eff.Runner.XGhAw)
+		}
+	}
+
+	// 5. Skills precedence (OFS §4): worker skills override factory skills by name.
+	skillMap := make(map[string]*Skill, len(b.Skills))
+	for k, v := range b.Skills {
+		skillMap[k] = v
+	}
+	if w != nil {
+		for k, v := range w.Skills {
+			skillMap[k] = v
+		}
+	}
+	skillNames := make([]string, 0, len(skillMap))
+	for k := range skillMap {
+		skillNames = append(skillNames, k)
+	}
+	sort.Strings(skillNames)
+	for _, k := range skillNames {
+		eff.Skills = append(eff.Skills, skillMap[k])
+	}
+
+	return eff
+}
+
+// ResolveScorer resolves OFS §4 inheritance for a scorer (factory -> scorerDefaults -> scorer).
+func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
+	eff := &EffectiveConfig{
+		MCPServers: make(map[string]MCPServerEntry),
+	}
+	eff.Secrets = unionStrings(eff.Secrets, b.Factory.Secrets)
+	mergeMCP(eff.MCPServers, b.Factory.MCPServers)
+	if b.Factory.NetworkPolicy != nil {
+		eff.NetworkPolicy = b.Factory.NetworkPolicy
+	}
+	eff.XGhAw = mergeGhAw(eff.XGhAw, b.Factory.XGhAw)
+
+	var runnerName string
+	if sd := b.Factory.ScorerDefaults; sd != nil {
+		if sd.Model != "" {
+			eff.Model = sd.Model
+		}
+		eff.Harness = mergeHarness(eff.Harness, sd.Harness)
+		if sd.Runner != "" {
+			runnerName = sd.Runner
+		}
+		eff.Secrets = unionStrings(eff.Secrets, sd.Secrets)
+		mergeMCP(eff.MCPServers, sd.MCPServers)
+		eff.XGhAw = mergeGhAw(eff.XGhAw, sd.XGhAw)
+	}
+
+	if s.Model != "" {
+		eff.Model = s.Model
+	}
+	if s.Runner != "" {
+		runnerName = s.Runner
+	}
+	eff.Secrets = unionStrings(eff.Secrets, s.Secrets)
+	mergeMCP(eff.MCPServers, s.MCPServers)
+	eff.XGhAw = mergeGhAw(eff.XGhAw, s.XGhAw)
+
+	if runnerName != "" {
+		eff.Runner = b.Runners[runnerName]
+	}
+	return eff
+}
+
+func unionStrings(base, extra []string) []string {
+	seen := make(map[string]bool, len(base)+len(extra))
+	out := make([]string, 0, len(base)+len(extra))
+	for _, s := range base {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, s := range extra {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func mergeMCP(dst, src map[string]MCPServerEntry) {
+	for k, v := range src {
+		dst[k] = v
+	}
+}
+
+func mergeHarness(base, over *HarnessConfig) *HarnessConfig {
+	if over == nil {
+		return base
+	}
+	out := &HarnessConfig{}
+	if base != nil {
+		*out = *base
+	}
+	if over.Type != "" {
+		out.Type = over.Type
+	}
+	if over.Model != "" {
+		out.Model = over.Model
+	}
+	if over.ReasoningLevel != "" {
+		out.ReasoningLevel = over.ReasoningLevel
+	}
+	if len(over.Auth) > 0 {
+		out.Auth = over.Auth
+	}
+	return out
+}
+
+func mergeGhAw(base, over *GhAwExtension) *GhAwExtension {
+	if base == nil && over == nil {
+		return nil
+	}
+	out := &GhAwExtension{}
+	if base != nil {
+		*out = *base
+	}
+	if over == nil {
+		return out
+	}
+	if len(over.Environment) > 0 {
+		out.Environment = over.Environment
+	}
+	if len(over.Permissions) > 0 {
+		if out.Permissions == nil {
+			out.Permissions = make(map[string]string)
+		}
+		for k, v := range over.Permissions {
+			out.Permissions[k] = v
+		}
+	}
+	if over.TimeoutMinutes != nil {
+		out.TimeoutMinutes = over.TimeoutMinutes
+	}
+	if over.MaxAICredits != nil {
+		out.MaxAICredits = over.MaxAICredits
+	}
+	if len(over.Concurrency) > 0 {
+		out.Concurrency = over.Concurrency
+	}
+	if len(over.Imports) > 0 {
+		out.Imports = append(append([]any{}, out.Imports...), over.Imports...)
+	}
+	if len(over.SafeOutputs) > 0 {
+		if out.SafeOutputs == nil {
+			out.SafeOutputs = make(map[string]any)
+		}
+		for k, v := range over.SafeOutputs {
+			out.SafeOutputs[k] = v
+		}
+	}
+	if len(over.Tools) > 0 {
+		if out.Tools == nil {
+			out.Tools = make(map[string]any)
+		}
+		for k, v := range over.Tools {
+			out.Tools[k] = v
+		}
+	}
+	if len(over.Engine) > 0 {
+		out.Engine = over.Engine
+	}
+	if len(over.Jobs) > 0 {
+		if out.Jobs == nil {
+			out.Jobs = make(map[string]any)
+		}
+		for k, v := range over.Jobs {
+			out.Jobs[k] = v
+		}
+	}
+	if over.RunsOn != "" {
+		out.RunsOn = over.RunsOn
+	}
+	if over.ForkGuard != nil {
+		out.ForkGuard = over.ForkGuard
+	}
+	if len(over.ProtectedFiles) > 0 {
+		out.ProtectedFiles = unionStrings(out.ProtectedFiles, over.ProtectedFiles)
+	}
+	if over.If != "" {
+		out.If = over.If
+	}
+	return out
+}

@@ -1,0 +1,73 @@
+# ofs-to-ghaw
+
+Compile [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-factory-spec) software factory definitions into [GitHub Agentic Workflows (`gh-aw`)](https://github.github.com/gh-aw/) markdown files ready for `gh aw compile`.
+
+## Install
+
+```bash
+go install github.com/acke/ofs-to-ghaw/cmd/ofs-to-ghaw@latest
+```
+
+Or build from source:
+
+```bash
+go build -o ofs-to-ghaw ./cmd/ofs-to-ghaw
+```
+
+## Quickstart
+
+Validate an Open Factory Spec directory:
+
+```bash
+ofs-to-ghaw validate ./examples/acme-factory
+```
+
+Compile to `.github/workflows/*.md` (and optionally chain `gh aw compile` to emit `.lock.yml`):
+
+```bash
+ofs-to-ghaw compile --out .github/workflows --scorers ./examples/acme-factory
+# or in one step if `gh aw` is installed:
+ofs-to-ghaw compile --out .github/workflows --scorers --gh-aw-compile ./examples/acme-factory
+```
+
+## OFS v0.2.0 → `gh-aw` Mapping
+
+| Open Factory Spec (v0.2.0) | GitHub Agentic Workflows (`gh-aw`) |
+|---|---|
+| `automations/<name>/automation.md` | `.github/workflows/<prefix><name>.md` |
+| `triggers`: `github/pull_request_labeled` (`filter.label`) | `on: label_command: { name, events: [pull_request] }` |
+| `triggers`: `github/pull_request_*`, `issue_*`, `push`, `release_published`, `workflow_run_completed` | Native GitHub Actions `on:` events + root `if:` guards |
+| `triggers`: `schedule/cron_fired` | `on: schedule: [{ cron }]` |
+| `triggers`: `webhook`, `linear`, `jira`, `slack` | `on: repository_dispatch` + `workflow_dispatch` (with diagnostic) |
+| `workerDefaults` → `worker.md` → `automation.md` | OFS §4 inheritance resolution |
+| `harness` / `model` (`claude-code`, `codex`, `copilot`, `gemini`, `pi`) | `engine: { id, model, ... }` (`oz` falls back to `--default-engine` with warning) |
+| `workerRole` (`review`, `triage`, `implement`, `foreman`, ...) | Least-privilege `safe-outputs:` defaults (`protected-files: request-review`) |
+| `skills/` + `workers/<name>/skills/` | Bundled into prompt with OFS §4 precedence (worker overrides factory) |
+| `factory.yaml` `blueprint` + `stages/<name>.md` | Structured stage, transition, and human-gate instructions in workflow body |
+| `runners/<name>.yaml` (`platform`, `setupCommands`) | `runs-on:` (`ubuntu-latest`/`macos-latest`/`windows-latest`) + `steps:` |
+| `networkPolicy.allowedHosts` + remote `mcpServers` | `network: { allowed: [defaults, ...] }` |
+| `mcpServers` (HTTP/HTTPS & stdio) | `mcp-servers:` |
+| `scorers/<slug>/scorer.md` (`--scorers`) | `.github/workflows/<prefix>scorer-<slug>.md` (`on: workflow_run` + `workflow_dispatch`) |
+| `x-gh-aw:` (valid OFS `^x-` extension) | Pass-through for `safe-outputs`, `environment`, `engine.auth`, `max-ai-credits`, `jobs`, `fork-guard` |
+
+## Lossy / Non-Native Features
+
+Features with no direct `gh-aw` equivalent are never silently ignored — the compiler emits clear diagnostics:
+- `harness.type: oz` → falls back to `--default-engine` (`claude`) with a warning.
+- `networkPolicy.deniedHosts` → warns that `gh-aw` uses default-deny with an explicit allowlist.
+- `hooks` → informs that `gh-aw` enforces write boundaries via `safe-outputs` and `protected-files`.
+- External triggers (`webhook`, `linear`, `jira`, `slack`) → compiled to `repository_dispatch` + `workflow_dispatch` with setup guidance.
+- Non-UTC `schedule.timezone` → warns that GitHub Actions `cron` runs in UTC.
+
+## Testing
+
+```bash
+go vet ./...
+go test -v ./...
+```
+
+When `gh` and the `github/gh-aw` extension are installed, `TestEndToEndGhAwCompile` compiles `examples/acme-factory` and runs `gh aw compile` on all generated workflows to verify `.lock.yml` generation.
+
+## License
+
+MIT
