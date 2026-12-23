@@ -259,3 +259,57 @@ func TestMergeGhAw(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestDeclaredAccessReplacesInherited(t *testing.T) {
+	servers := func(names ...string) string {
+		var b strings.Builder
+		b.WriteString("mcpServers: {")
+		for _, n := range names {
+			b.WriteString(n + ": {url: https://" + n + ".example.com}, ")
+		}
+		return b.String() + "}\n"
+	}
+	root := t.TempDir()
+	for rel, content := range map[string]string{
+		"base/factory.yaml": "schemaVersion: \"0.2.0\"\nname: f\nrepositories: [{owner: a, name: b}]\nsecrets: [FACTORY]\n" + servers("factory") +
+			"workerDefaults:\n  secrets: [DEFAULT]\n  " + servers("default"),
+		"base/workers/inherit/worker.md":   "---\nworkerRole: foreman\n---\n",
+		"base/workers/narrow/worker.md":    "---\nsecrets: [NARROW]\n" + servers("narrow") + "---\n",
+		"base/workers/none/worker.md":      "---\nsecrets: []\n" + servers() + "---\n",
+		"base/workers/nulls/worker.md":     "---\nsecrets: null\nmcpServers: null\n---\n",
+		"overlay/factory.yaml":             "extends: ../base\n",
+		"overlay/workers/narrow/worker.md": "---\nsecrets: [OVERLAY]\n" + servers("overlay") + "---\n",
+	} {
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct{ factory, worker, secret, server string }{
+		{"base", "inherit", "DEFAULT", "default"},
+		{"base", "narrow", "NARROW", "narrow"},
+		{"base", "none", "", ""},
+		{"base", "nulls", "DEFAULT", "default"},
+		{"overlay", "narrow", "OVERLAY", "overlay"},
+		{"overlay", "none", "", ""},
+	} {
+		b, err := ofs.Load(filepath.Join(root, tt.factory))
+		if err != nil {
+			t.Fatal(err)
+		}
+		eff := b.ResolveAutomation(&ofs.Automation{Worker: tt.worker})
+		var names []string
+		for name := range eff.MCPServers {
+			names = append(names, name)
+		}
+		if got := strings.Join(eff.Secrets, ","); got != tt.secret {
+			t.Errorf("%s/%s secrets: got %q, want %q", tt.factory, tt.worker, got, tt.secret)
+		}
+		if got := strings.Join(names, ","); got != tt.server {
+			t.Errorf("%s/%s mcpServers: got %q, want %q", tt.factory, tt.worker, got, tt.server)
+		}
+	}
+}

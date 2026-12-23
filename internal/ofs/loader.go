@@ -372,14 +372,13 @@ func (b *FactoryBundle) Foreman() *Worker {
 }
 
 // ResolveAutomation resolves OFS §4 inheritance (factory -> workerDefaults -> worker -> automation).
+// A declared secrets or mcpServers value replaces the inherited one, and an empty value clears it.
 func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
-	eff := &EffectiveConfig{
-		MCPServers: make(map[string]MCPServerEntry),
-	}
+	eff := &EffectiveConfig{}
 
 	// 1. Factory top-level defaults
-	eff.Secrets = union(eff.Secrets, b.Factory.Secrets)
-	mergeMCP(eff.MCPServers, b.Factory.MCPServers)
+	eff.Secrets = b.Factory.Secrets
+	eff.MCPServers = b.Factory.MCPServers
 	if b.Factory.NetworkPolicy != nil {
 		eff.NetworkPolicy = b.Factory.NetworkPolicy
 	}
@@ -399,8 +398,12 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 		if wd.Runner != "" {
 			runnerName = wd.Runner
 		}
-		eff.Secrets = union(eff.Secrets, wd.Secrets)
-		mergeMCP(eff.MCPServers, wd.MCPServers)
+		if wd.Secrets != nil {
+			eff.Secrets = wd.Secrets
+		}
+		if wd.MCPServers != nil {
+			eff.MCPServers = wd.MCPServers
+		}
 		if wd.NetworkPolicy != nil {
 			eff.NetworkPolicy = wd.NetworkPolicy
 		}
@@ -424,8 +427,12 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 		if w.Runner != "" {
 			runnerName = w.Runner
 		}
-		eff.Secrets = union(eff.Secrets, w.Secrets)
-		mergeMCP(eff.MCPServers, w.MCPServers)
+		if w.Secrets != nil {
+			eff.Secrets = w.Secrets
+		}
+		if w.MCPServers != nil {
+			eff.MCPServers = w.MCPServers
+		}
 		if w.NetworkPolicy != nil {
 			eff.NetworkPolicy = w.NetworkPolicy
 		}
@@ -440,8 +447,12 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 	if a.Runner != "" {
 		runnerName = a.Runner
 	}
-	eff.Secrets = union(eff.Secrets, a.Secrets)
-	mergeMCP(eff.MCPServers, a.MCPServers)
+	if a.Secrets != nil {
+		eff.Secrets = a.Secrets
+	}
+	if a.MCPServers != nil {
+		eff.MCPServers = a.MCPServers
+	}
 	eff.XGhAw = MergeGhAw(eff.XGhAw, a.XGhAw)
 	if w != nil {
 		eff.RequiredRepos = union(eff.RequiredRepos, w.RequiredRepos)
@@ -479,11 +490,9 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 
 // ResolveScorer resolves OFS §4 inheritance for a scorer (factory -> scorerDefaults -> scorer).
 func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
-	eff := &EffectiveConfig{
-		MCPServers: make(map[string]MCPServerEntry),
-	}
-	eff.Secrets = union(eff.Secrets, b.Factory.Secrets)
-	mergeMCP(eff.MCPServers, b.Factory.MCPServers)
+	eff := &EffectiveConfig{}
+	eff.Secrets = b.Factory.Secrets
+	eff.MCPServers = b.Factory.MCPServers
 	if b.Factory.NetworkPolicy != nil {
 		eff.NetworkPolicy = b.Factory.NetworkPolicy
 	}
@@ -498,8 +507,12 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 		if sd.Runner != "" {
 			runnerName = sd.Runner
 		}
-		eff.Secrets = union(eff.Secrets, sd.Secrets)
-		mergeMCP(eff.MCPServers, sd.MCPServers)
+		if sd.Secrets != nil {
+			eff.Secrets = sd.Secrets
+		}
+		if sd.MCPServers != nil {
+			eff.MCPServers = sd.MCPServers
+		}
 		eff.XGhAw = MergeGhAw(eff.XGhAw, sd.XGhAw)
 	}
 
@@ -509,8 +522,12 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 	if s.Runner != "" {
 		runnerName = s.Runner
 	}
-	eff.Secrets = union(eff.Secrets, s.Secrets)
-	mergeMCP(eff.MCPServers, s.MCPServers)
+	if s.Secrets != nil {
+		eff.Secrets = s.Secrets
+	}
+	if s.MCPServers != nil {
+		eff.MCPServers = s.MCPServers
+	}
 	eff.XGhAw = MergeGhAw(eff.XGhAw, s.XGhAw)
 
 	if runnerName != "" {
@@ -533,12 +550,6 @@ func union[T comparable](base, extra []T) []T {
 		}
 	}
 	return out
-}
-
-func mergeMCP(dst, src map[string]MCPServerEntry) {
-	for k, v := range src {
-		dst[k] = v
-	}
 }
 
 func mergeHarness(base, over *HarnessConfig) *HarnessConfig {
