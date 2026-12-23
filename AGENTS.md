@@ -19,6 +19,7 @@ Compiler from [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-fa
 ### OFS v0.2.0 Support
 - `factory.yaml`: `schemaVersion`, `name`, `description`, `extends` (local parent factory inheritance with deep merge of workers, skills, automations, and `x-gh-aw`), `repositories`, `secrets`, `mcpServers`, `hooks`, `networkPolicy`, `cloudProviders`, `workerDefaults` / `agentDefaults`, `scorerDefaults`, `blueprint`, `x-gh-aw`.
 - `workers/<name>/worker.md` + `workers/<name>/skills/<skill>/SKILL.md` (OFS §4 inheritance and skill shadowing over `skills/<skill>/SKILL.md`).
+- `secrets` and `mcpServers`: the lowest level that declares one replaces the inherited value; `[]` or `{}` clears it, `null` inherits. This also holds for a factory that overlays another through `extends`.
 - `automations/<name>/automation.md` (`enabled`, `worker`, `stage`, `model`, `harness`, `runner`, `secrets`, `mcpServers`, `triggers`, `x-gh-aw`).
 - `stages/<name>.md` + `factory.yaml` `blueprint` (stages, natural-language transitions, human gates).
 - `runners/<name>.yaml` (`platform.os` → `runs-on`, `setupCommands` → `steps`; other runner fields warn).

@@ -167,12 +167,12 @@ func mergeFactory(base, child Factory) Factory {
 	if len(child.Repositories) > 0 {
 		out.Repositories = child.Repositories
 	}
-	out.Secrets = union(base.Secrets, child.Secrets)
+	if child.Secrets != nil {
+		out.Secrets = child.Secrets
+	}
 
-	if len(base.MCPServers) > 0 || len(child.MCPServers) > 0 {
-		out.MCPServers = make(map[string]MCPServerEntry, len(base.MCPServers)+len(child.MCPServers))
-		mergeMCP(out.MCPServers, base.MCPServers)
-		mergeMCP(out.MCPServers, child.MCPServers)
+	if child.MCPServers != nil {
+		out.MCPServers = child.MCPServers
 	}
 	if len(base.Hooks) > 0 || len(child.Hooks) > 0 {
 		out.Hooks = append(append([]HookSource{}, base.Hooks...), child.Hooks...)
@@ -224,10 +224,6 @@ func mergeWorkerDefaults(base, child *WorkerDefaults) *WorkerDefaults {
 	out := &WorkerDefaults{}
 	if base != nil {
 		*out = *base
-		if len(base.MCPServers) > 0 {
-			out.MCPServers = make(map[string]MCPServerEntry, len(base.MCPServers))
-			mergeMCP(out.MCPServers, base.MCPServers)
-		}
 	}
 	if child == nil {
 		return out
@@ -239,12 +235,11 @@ func mergeWorkerDefaults(base, child *WorkerDefaults) *WorkerDefaults {
 	if child.Runner != "" {
 		out.Runner = child.Runner
 	}
-	out.Secrets = union(out.Secrets, child.Secrets)
-	if len(child.MCPServers) > 0 {
-		if out.MCPServers == nil {
-			out.MCPServers = make(map[string]MCPServerEntry, len(child.MCPServers))
-		}
-		mergeMCP(out.MCPServers, child.MCPServers)
+	if child.Secrets != nil {
+		out.Secrets = child.Secrets
+	}
+	if child.MCPServers != nil {
+		out.MCPServers = child.MCPServers
 	}
 	out.NetworkPolicy = mergeNetworkPolicy(out.NetworkPolicy, child.NetworkPolicy)
 	if len(child.Hooks) > 0 {
@@ -261,10 +256,6 @@ func mergeScorerDefaults(base, child *ScorerDefaults) *ScorerDefaults {
 	out := &ScorerDefaults{}
 	if base != nil {
 		*out = *base
-		if len(base.MCPServers) > 0 {
-			out.MCPServers = make(map[string]MCPServerEntry, len(base.MCPServers))
-			mergeMCP(out.MCPServers, base.MCPServers)
-		}
 	}
 	if child == nil {
 		return out
@@ -276,12 +267,11 @@ func mergeScorerDefaults(base, child *ScorerDefaults) *ScorerDefaults {
 	if child.Runner != "" {
 		out.Runner = child.Runner
 	}
-	out.Secrets = union(out.Secrets, child.Secrets)
-	if len(child.MCPServers) > 0 {
-		if out.MCPServers == nil {
-			out.MCPServers = make(map[string]MCPServerEntry, len(child.MCPServers))
-		}
-		mergeMCP(out.MCPServers, child.MCPServers)
+	if child.Secrets != nil {
+		out.Secrets = child.Secrets
+	}
+	if child.MCPServers != nil {
+		out.MCPServers = child.MCPServers
 	}
 	out.XGhAw = MergeGhAw(out.XGhAw, child.XGhAw)
 	return out
@@ -317,12 +307,11 @@ func mergeWorker(base, child *Worker) *Worker {
 	if child.Runner != "" {
 		out.Runner = child.Runner
 	}
-	out.Secrets = union(out.Secrets, child.Secrets)
-	if len(child.MCPServers) > 0 {
-		merged := make(map[string]MCPServerEntry, len(out.MCPServers)+len(child.MCPServers))
-		mergeMCP(merged, out.MCPServers)
-		mergeMCP(merged, child.MCPServers)
-		out.MCPServers = merged
+	if child.Secrets != nil {
+		out.Secrets = child.Secrets
+	}
+	if child.MCPServers != nil {
+		out.MCPServers = child.MCPServers
 	}
 	if len(child.RequiredRepos) > 0 {
 		out.RequiredRepos = union(out.RequiredRepos, child.RequiredRepos)
@@ -374,12 +363,11 @@ func mergeAutomation(base, child *Automation) *Automation {
 	if child.Runner != "" {
 		out.Runner = child.Runner
 	}
-	out.Secrets = union(out.Secrets, child.Secrets)
-	if len(child.MCPServers) > 0 {
-		merged := make(map[string]MCPServerEntry, len(out.MCPServers)+len(child.MCPServers))
-		mergeMCP(merged, out.MCPServers)
-		mergeMCP(merged, child.MCPServers)
-		out.MCPServers = merged
+	if child.Secrets != nil {
+		out.Secrets = child.Secrets
+	}
+	if child.MCPServers != nil {
+		out.MCPServers = child.MCPServers
 	}
 	if len(child.RequiredRepos) > 0 {
 		out.RequiredRepos = union(out.RequiredRepos, child.RequiredRepos)
