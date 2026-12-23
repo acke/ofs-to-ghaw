@@ -22,7 +22,8 @@ Compiler from [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-fa
 - `secrets` and `mcpServers`: the lowest level that declares one replaces the inherited value; `[]` or `{}` clears it, `null` inherits. This also holds for a factory that overlays another through `extends`.
 - `model` and `harness` replace each other: a level that sets `model` drops the inherited `harness`, including its `auth`, and a level that sets `harness` drops an inherited `model`. `harness` over `harness` merges by field; a new `type` drops the rest. With only `model`, the engine comes from the model name; an unrecognised name warns and uses `--default-engine`.
 - `automations/<name>/automation.md` (`enabled`, `worker`, `stage`, `model`, `harness`, `runner`, `secrets`, `mcpServers`, `triggers`, `x-gh-aw`).
-- `stages/<name>.md` + `factory.yaml` `blueprint` (stages, natural-language transitions, human gates).
+- `factory.yaml` `blueprint` + `stages/<name>.md`: written into the prompt of automations that run as the blueprint's worker, including nested stages. One agent plays every stage. Gates are prompt text and are not enforced, and stages do not get their own worker; both warn. `prompt: { file }` must stay inside the factory. `extends` in a blueprint is an error.
+- An automation with `stage` gets that stage only, and runs as the stage's worker.
 - `runners/<name>.yaml` (`setupCommands` → `steps`; a non-Linux `platform.os` is an error unless `x-gh-aw.runs-on` is set, because `gh-aw` only runs on Linux; other runner fields warn).
 - Trigger `filter`: `repos` (all GitHub events), `label` / `labels` / `labels.in` (PR, issue, comment), `paths` (PR, push), `branches` (push, workflow run), `workflows` (workflow run), `webhook`. Any other filter warns. Filters apply per trigger: one trigger's filter never blocks another.
 - `networkPolicy.allowedHosts` → `network.allowed`, `deniedHosts` → `network.blocked`.

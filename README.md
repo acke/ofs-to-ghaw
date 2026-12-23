@@ -61,7 +61,7 @@ skipped 2:
 | `harness.auth` (`source: secret`, `secretName`) | `engine.env: { <API key variable>: ${{ secrets.<secretName> }} }` |
 | `workerRole` (`review`, `triage`, `implement`, `foreman`, ...) | Least-privilege `safe-outputs:` defaults (`protected-files: request-review`) |
 | `skills/` + `workers/<name>/skills/` | Bundled into prompt with OFS §4 precedence (worker overrides factory) |
-| `factory.yaml` `blueprint` + `stages/<name>.md` | Structured stage, transition, and human-gate instructions in workflow body |
+| `factory.yaml` `blueprint` + `stages/<name>.md` | Prompt text for one agent. Gates are not enforced, which warns |
 | `runners/<name>.yaml` (`setupCommands`) | `steps:` |
 | `networkPolicy.allowedHosts` + remote `mcpServers` | `network: { allowed: [defaults, ...] }` |
 | `networkPolicy.deniedHosts` | `network: { blocked: [...] }` |

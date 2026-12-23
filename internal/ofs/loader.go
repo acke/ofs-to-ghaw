@@ -71,6 +71,11 @@ func loadWithVisited(rootDir string, visited map[string]bool) (*FactoryBundle, e
 	if err := loadStages(absRoot, b); err != nil {
 		return nil, err
 	}
+	if b.Factory.Blueprint != nil {
+		if err := readStagePrompts(absRoot, b.Factory.Blueprint.Stages); err != nil {
+			return nil, err
+		}
+	}
 
 	extPaths, err := parseExtendsPaths(b.Factory.Extends)
 	if err != nil {
@@ -361,6 +366,57 @@ func loadStages(root string, b *FactoryBundle) error {
 	return nil
 }
 
+// readStagePrompts loads `prompt: { file }` references, which must stay inside the factory.
+func readStagePrompts(root string, stages map[string]*BlueprintStage) error {
+	for name, st := range stages {
+		if st == nil {
+			continue
+		}
+		if st.Prompt.File != "" {
+			if !filepath.IsLocal(st.Prompt.File) {
+				return fmt.Errorf("stage %s: prompt file %q must be inside the factory", name, st.Prompt.File)
+			}
+			data, err := os.ReadFile(filepath.Join(root, st.Prompt.File))
+			if err != nil {
+				return fmt.Errorf("stage %s: read prompt: %w", name, err)
+			}
+			st.Prompt.Text = strings.TrimSpace(string(data))
+		}
+		if err := readStagePrompts(root, st.Stages); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Stage finds a blueprint stage at any depth, with the worker that runs it: its own, or
+// that of the enclosing scope.
+func (bp *Blueprint) Stage(name string) (*BlueprintStage, string) {
+	if bp == nil {
+		return nil, ""
+	}
+	return findStage(bp.Stages, name, bp.Worker)
+}
+
+func findStage(stages map[string]*BlueprintStage, name, scopeWorker string) (*BlueprintStage, string) {
+	for key, st := range stages {
+		if st == nil {
+			continue
+		}
+		worker := scopeWorker
+		if st.Worker != "" {
+			worker = st.Worker
+		}
+		if key == name {
+			return st, worker
+		}
+		if found, w := findStage(st.Stages, name, worker); found != nil {
+			return found, w
+		}
+	}
+	return nil, ""
+}
+
 // Foreman returns the unique worker with workerRole == "foreman", or nil if none.
 func (b *FactoryBundle) Foreman() *Worker {
 	for _, w := range b.Workers {
@@ -407,8 +463,11 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 		eff.XGhAw = MergeGhAw(eff.XGhAw, wd.XGhAw)
 	}
 
-	// 3. Target worker (defaults to foreman per OFS §5.4)
+	// 3. Target worker, else the target stage's worker, else the foreman (OFS §5.4)
 	wName := a.Worker
+	if wName == "" && a.Stage != "" {
+		_, wName = b.Factory.Blueprint.Stage(a.Stage)
+	}
 	var w *Worker
 	if wName != "" {
 		w = b.Workers[wName]

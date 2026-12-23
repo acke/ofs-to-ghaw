@@ -1,6 +1,10 @@
 package ofs
 
-import "gopkg.in/yaml.v3"
+import (
+	"fmt"
+
+	"gopkg.in/yaml.v3"
+)
 
 // FactoryBundle holds a loaded Open Factory Spec (v0.2.0) repository tree.
 type FactoryBundle struct {
@@ -121,9 +125,10 @@ type ScorerDefaults struct {
 
 // Blueprint defines a multi-stage workflow graph in factory.yaml (OFS §5.3).
 type Blueprint struct {
-	Worker string                     `yaml:"worker,omitempty"`
-	Start  *BlueprintStart            `yaml:"start,omitempty"`
-	Stages map[string]*BlueprintStage `yaml:"stages,omitempty"`
+	Extends any                        `yaml:"extends,omitempty"`
+	Worker  string                     `yaml:"worker,omitempty"`
+	Start   *BlueprintStart            `yaml:"start,omitempty"`
+	Stages  map[string]*BlueprintStage `yaml:"stages,omitempty"`
 }
 
 // BlueprintStart declares the entry stage.
@@ -131,14 +136,57 @@ type BlueprintStart struct {
 	To string `yaml:"to"`
 }
 
-// BlueprintStage represents one station in a Blueprint.
+// BlueprintStage is a leaf stage with a prompt, or a nested scope with its own stages.
 type BlueprintStage struct {
-	Worker  string                    `yaml:"worker,omitempty"`
-	Inputs  string                    `yaml:"inputs,omitempty"`
-	Outputs string                    `yaml:"outputs,omitempty"`
-	Prompt  string                    `yaml:"prompt,omitempty"`
-	Gates   map[string]*BlueprintGate `yaml:"gates,omitempty"`
-	To      any                       `yaml:"to,omitempty"` // string or []BlueprintEdge
+	Worker  string                     `yaml:"worker,omitempty"`
+	Extends any                        `yaml:"extends,omitempty"`
+	Inputs  string                     `yaml:"inputs,omitempty"`
+	Outputs string                     `yaml:"outputs,omitempty"`
+	Prompt  StagePrompt                `yaml:"prompt,omitempty"`
+	Gates   map[string]*BlueprintGate  `yaml:"gates,omitempty"`
+	To      BlueprintEdges             `yaml:"to,omitempty"`
+	Start   *BlueprintStart            `yaml:"start,omitempty"`
+	Stages  map[string]*BlueprintStage `yaml:"stages,omitempty"`
+}
+
+// StagePrompt is inline text or `{ file: <path> }`. The loader reads File into Text.
+type StagePrompt struct {
+	Text string
+	File string
+}
+
+// UnmarshalYAML accepts both prompt forms.
+func (p *StagePrompt) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		return n.Decode(&p.Text)
+	}
+	var ref struct {
+		File string `yaml:"file"`
+	}
+	if err := n.Decode(&ref); err != nil {
+		return err
+	}
+	if ref.File == "" {
+		return fmt.Errorf("line %d: prompt must be text or { file: <path> }", n.Line)
+	}
+	p.File = ref.File
+	return nil
+}
+
+// BlueprintEdges lists a stage's transitions. `to: next` is one unconditional edge.
+type BlueprintEdges []BlueprintEdge
+
+// UnmarshalYAML accepts a stage name or a list of conditional edges.
+func (e *BlueprintEdges) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		var stage string
+		if err := n.Decode(&stage); err != nil {
+			return err
+		}
+		*e = BlueprintEdges{{Stage: stage}}
+		return nil
+	}
+	return n.Decode((*[]BlueprintEdge)(e))
 }
 
 // BlueprintGate represents a human approval/input checkpoint.

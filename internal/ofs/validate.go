@@ -67,14 +67,10 @@ func Validate(b *FactoryBundle) []Issue {
 		if bp.Start != nil && bp.Start.To != "" && bp.Stages[bp.Start.To] == nil {
 			addErr("factory.yaml", fmt.Sprintf("blueprint.start.to %q not found in blueprint.stages", bp.Start.To))
 		}
-		for sName, st := range bp.Stages {
-			if st == nil {
-				continue
-			}
-			if st.Worker != "" && b.Workers[st.Worker] == nil {
-				addErr("factory.yaml", fmt.Sprintf("blueprint.stages.%s.worker %q not found in workers/", sName, st.Worker))
-			}
+		if bp.Extends != nil {
+			addErr("factory.yaml", "blueprint.extends is not supported")
 		}
+		validateStages(b, bp.Stages, addErr)
 	}
 
 	// 4. Automations references & trigger invariants (OFS §5.4)
@@ -87,8 +83,8 @@ func Validate(b *FactoryBundle) []Issue {
 			addErr(p, fmt.Sprintf("unknown runner %q", a.Runner))
 		}
 		if a.Stage != "" {
-			hasStage := b.Stages[a.Stage] != nil || (b.Factory.Blueprint != nil && b.Factory.Blueprint.Stages[a.Stage] != nil)
-			if !hasStage {
+			st, _ := b.Factory.Blueprint.Stage(a.Stage)
+			if st == nil && b.Stages[a.Stage] == nil {
 				addErr(p, fmt.Sprintf("unknown stage %q", a.Stage))
 			}
 		}
@@ -131,6 +127,28 @@ func Validate(b *FactoryBundle) []Issue {
 	}
 
 	return issues
+}
+
+// validateStages checks stage references. Transitions target a sibling stage or "end".
+func validateStages(b *FactoryBundle, stages map[string]*BlueprintStage, addErr func(path, msg string)) {
+	for name, st := range stages {
+		if st == nil {
+			continue
+		}
+		at := "blueprint stage " + name
+		if st.Extends != nil {
+			addErr("factory.yaml", at+": extends is not supported")
+		}
+		if st.Worker != "" && b.Workers[st.Worker] == nil {
+			addErr("factory.yaml", fmt.Sprintf("%s: worker %q not found in workers/", at, st.Worker))
+		}
+		for _, edge := range st.To {
+			if edge.Stage != "end" && stages[edge.Stage] == nil {
+				addErr("factory.yaml", fmt.Sprintf("%s: transition to unknown stage %q", at, edge.Stage))
+			}
+		}
+		validateStages(b, st.Stages, addErr)
+	}
 }
 
 // HasErrors returns true if any issue has severity "error".
