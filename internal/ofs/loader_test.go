@@ -313,3 +313,37 @@ func TestDeclaredAccessReplacesInherited(t *testing.T) {
 		}
 	}
 }
+
+func TestModelAndHarnessReplaceEachOther(t *testing.T) {
+	codex := &ofs.HarnessConfig{Type: "codex", Model: "gpt-base", Auth: map[string]any{"source": "environment"}}
+	for _, tt := range []struct {
+		name             string
+		defaults         ofs.WorkerDefaults
+		worker           ofs.Worker
+		auto             ofs.Automation
+		wantModel        string // model shorthand
+		wantType, wantHM string // harness type and model
+	}{
+		{"worker model replaces default harness", ofs.WorkerDefaults{Harness: codex}, ofs.Worker{Model: "claude-w"}, ofs.Automation{}, "claude-w", "", ""},
+		{"automation model replaces worker harness", ofs.WorkerDefaults{}, ofs.Worker{Harness: codex}, ofs.Automation{Model: "claude-a"}, "claude-a", "", ""},
+		{"harness replaces model", ofs.WorkerDefaults{Model: "claude-d"}, ofs.Worker{Harness: codex}, ofs.Automation{}, "", "codex", "gpt-base"},
+		{"harness merges with harness", ofs.WorkerDefaults{Harness: codex}, ofs.Worker{Harness: &ofs.HarnessConfig{Model: "gpt-w"}}, ofs.Automation{}, "", "codex", "gpt-w"},
+		{"nothing declared inherits", ofs.WorkerDefaults{Harness: codex}, ofs.Worker{}, ofs.Automation{}, "", "codex", "gpt-base"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.worker.WorkerRole = "foreman"
+			b := &ofs.FactoryBundle{
+				Factory: ofs.Factory{WorkerDefaults: &tt.defaults},
+				Workers: map[string]*ofs.Worker{"f": &tt.worker},
+			}
+			eff := b.ResolveAutomation(&tt.auto)
+			var h ofs.HarnessConfig
+			if eff.Harness != nil {
+				h = *eff.Harness
+			}
+			if eff.Model != tt.wantModel || h.Type != tt.wantType || h.Model != tt.wantHM {
+				t.Errorf("got model %q, harness %q/%q", eff.Model, h.Type, h.Model)
+			}
+		})
+	}
+}

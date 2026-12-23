@@ -65,7 +65,17 @@ func CompileEngine(source string, eff *ofs.EffectiveConfig, defaultEngine string
 			Message: fmt.Sprintf("OFS harness %q is Warp-native and not supported by gh-aw; mapped to engine %q", harnessType, engineID),
 		})
 	case "":
-		engineID = inferEngineFromModel(model, defaultEngine)
+		engineID = inferEngineFromModel(model)
+		if engineID == "" {
+			engineID = defaultEngine
+			if model != "" {
+				res.Diagnostics = append(res.Diagnostics, Diagnostic{
+					Level:   "warning",
+					Source:  source,
+					Message: fmt.Sprintf("cannot tell which engine runs model %q; using %q. Set harness.type to choose one", model, engineID),
+				})
+			}
+		}
 	default:
 		engineID = defaultEngine
 		res.Diagnostics = append(res.Diagnostics, Diagnostic{
@@ -160,7 +170,8 @@ func credentialVars(engine any, model string) []string {
 	return nil
 }
 
-func inferEngineFromModel(model, fallback string) string {
+// inferEngineFromModel returns the engine for a model name, or "" if it is not recognised.
+func inferEngineFromModel(model string) string {
 	m := strings.ToLower(strings.TrimSpace(model))
 	switch {
 	case strings.Contains(m, "claude"):
@@ -172,6 +183,6 @@ func inferEngineFromModel(model, fallback string) string {
 	case strings.HasPrefix(m, "fireworks/"):
 		return "pi"
 	default:
-		return fallback
+		return ""
 	}
 }
