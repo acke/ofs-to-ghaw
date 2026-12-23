@@ -105,3 +105,12 @@ func TestHarnessAuthPassesGhAwCompile(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestUnrecognisedModelWarns(t *testing.T) {
+	for model, wantWarning := range map[string]bool{"claude-opus": false, "": false, "mystery-1": true} {
+		res := compiler.CompileEngine("a", &ofs.EffectiveConfig{Model: model}, "claude")
+		if got := len(res.Diagnostics) > 0; got != wantWarning {
+			t.Errorf("model %q: diagnostics %v, want warning %v", model, res.Diagnostics, wantWarning)
+		}
+	}
+}

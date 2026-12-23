@@ -391,10 +391,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 	}
 	var runnerName string
 	if wd != nil {
-		if wd.Model != "" {
-			eff.Model = wd.Model
-		}
-		eff.Harness = mergeHarness(eff.Harness, wd.Harness)
+		eff.Model, eff.Harness = overrideModel(eff.Model, eff.Harness, wd.Model, wd.Harness)
 		if wd.Runner != "" {
 			runnerName = wd.Runner
 		}
@@ -420,10 +417,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 	}
 	eff.Worker = w
 	if w != nil {
-		if w.Model != "" {
-			eff.Model = w.Model
-		}
-		eff.Harness = mergeHarness(eff.Harness, w.Harness)
+		eff.Model, eff.Harness = overrideModel(eff.Model, eff.Harness, w.Model, w.Harness)
 		if w.Runner != "" {
 			runnerName = w.Runner
 		}
@@ -440,10 +434,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 	}
 
 	// 4. Automation-level overrides
-	if a.Model != "" {
-		eff.Model = a.Model
-	}
-	eff.Harness = mergeHarness(eff.Harness, a.Harness)
+	eff.Model, eff.Harness = overrideModel(eff.Model, eff.Harness, a.Model, a.Harness)
 	if a.Runner != "" {
 		runnerName = a.Runner
 	}
@@ -500,10 +491,7 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 
 	var runnerName string
 	if sd := b.Factory.ScorerDefaults; sd != nil {
-		if sd.Model != "" {
-			eff.Model = sd.Model
-		}
-		eff.Harness = mergeHarness(eff.Harness, sd.Harness)
+		eff.Model, eff.Harness = overrideModel(eff.Model, eff.Harness, sd.Model, sd.Harness)
 		if sd.Runner != "" {
 			runnerName = sd.Runner
 		}
@@ -516,9 +504,7 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 		eff.XGhAw = MergeGhAw(eff.XGhAw, sd.XGhAw)
 	}
 
-	if s.Model != "" {
-		eff.Model = s.Model
-	}
+	eff.Model, eff.Harness = overrideModel(eff.Model, eff.Harness, s.Model, nil)
 	if s.Runner != "" {
 		runnerName = s.Runner
 	}
@@ -552,6 +538,18 @@ func union[T comparable](base, extra []T) []T {
 	return out
 }
 
+// overrideModel applies one level's model or harness to the inherited selection. They are
+// mutually exclusive: model replaces an inherited harness, and harness an inherited model.
+func overrideModel(model string, harness *HarnessConfig, overModel string, over *HarnessConfig) (string, *HarnessConfig) {
+	if overModel != "" {
+		return overModel, over
+	}
+	if over != nil {
+		return "", mergeHarness(harness, over)
+	}
+	return model, harness
+}
+
 func mergeHarness(base, over *HarnessConfig) *HarnessConfig {
 	if over == nil {
 		return base
@@ -562,8 +560,7 @@ func mergeHarness(base, over *HarnessConfig) *HarnessConfig {
 	}
 	if over.Type != "" {
 		if base != nil && base.Type != "" && !strings.EqualFold(base.Type, over.Type) {
-			out.Model = ""
-			out.Auth = nil
+			out = &HarnessConfig{}
 		}
 		out.Type = over.Type
 	}

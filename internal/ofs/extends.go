@@ -228,10 +228,7 @@ func mergeWorkerDefaults(base, child *WorkerDefaults) *WorkerDefaults {
 	if child == nil {
 		return out
 	}
-	if child.Model != "" {
-		out.Model = child.Model
-	}
-	out.Harness = mergeHarness(out.Harness, child.Harness)
+	out.Model, out.Harness = overrideModel(out.Model, out.Harness, child.Model, child.Harness)
 	if child.Runner != "" {
 		out.Runner = child.Runner
 	}
@@ -260,10 +257,7 @@ func mergeScorerDefaults(base, child *ScorerDefaults) *ScorerDefaults {
 	if child == nil {
 		return out
 	}
-	if child.Model != "" {
-		out.Model = child.Model
-	}
-	out.Harness = mergeHarness(out.Harness, child.Harness)
+	out.Model, out.Harness = overrideModel(out.Model, out.Harness, child.Model, child.Harness)
 	if child.Runner != "" {
 		out.Runner = child.Runner
 	}
@@ -300,10 +294,7 @@ func mergeWorker(base, child *Worker) *Worker {
 	if len(child.SpawnableBy) > 0 {
 		out.SpawnableBy = child.SpawnableBy
 	}
-	if child.Model != "" {
-		out.Model = child.Model
-	}
-	out.Harness = mergeHarness(out.Harness, child.Harness)
+	out.Model, out.Harness = overrideModel(out.Model, out.Harness, child.Model, child.Harness)
 	if child.Runner != "" {
 		out.Runner = child.Runner
 	}
@@ -356,10 +347,7 @@ func mergeAutomation(base, child *Automation) *Automation {
 	if child.Stage != "" {
 		out.Stage = child.Stage
 	}
-	if child.Model != "" {
-		out.Model = child.Model
-	}
-	out.Harness = mergeHarness(out.Harness, child.Harness)
+	out.Model, out.Harness = overrideModel(out.Model, out.Harness, child.Model, child.Harness)
 	if child.Runner != "" {
 		out.Runner = child.Runner
 	}
