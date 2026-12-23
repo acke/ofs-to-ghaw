@@ -23,13 +23,13 @@ Compiler from [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-fa
 - `model` and `harness` replace each other: a level that sets `model` drops the inherited `harness`, including its `auth`, and a level that sets `harness` drops an inherited `model`. `harness` over `harness` merges by field; a new `type` drops the rest. With only `model`, the engine comes from the model name; an unrecognised name warns and uses `--default-engine`.
 - `automations/<name>/automation.md` (`enabled`, `worker`, `stage`, `model`, `harness`, `runner`, `secrets`, `mcpServers`, `triggers`, `x-gh-aw`).
 - `stages/<name>.md` + `factory.yaml` `blueprint` (stages, natural-language transitions, human gates).
-- `runners/<name>.yaml` (`platform.os` → `runs-on`, `setupCommands` → `steps`; other runner fields warn).
+- `runners/<name>.yaml` (`setupCommands` → `steps`; a non-Linux `platform.os` is an error unless `x-gh-aw.runs-on` is set, because `gh-aw` only runs on Linux; other runner fields warn).
 - Trigger `filter`: `repos` (all GitHub events), `label` / `labels` / `labels.in` (PR, issue, comment), `paths` (PR, push), `branches` (push, workflow run), `workflows` (workflow run), `webhook`. Any other filter warns. Filters apply per trigger: one trigger's filter never blocks another.
 - `networkPolicy.allowedHosts` → `network.allowed`, `deniedHosts` → `network.blocked`.
 - `webhooks/<name>.yaml` (validated; external triggers compile to `repository_dispatch` + `workflow_dispatch`).
-- `scorers/<slug>/scorer.md` (compiled when `--scorers` is set).
+- `scorers/<slug>/scorer.md` (compiled when `--scorers` is set; `runner`, `mcpServers`, and the factory `networkPolicy` apply as they do for automations).
 - `x-gh-aw:` extension key (valid per OFS `^x-` patternProperties): takes any `gh-aw` frontmatter key and passes it through unchecked; `gh aw compile` validates it. `fork-guard` (bool) and `protected-files` (list) configure this compiler and are not emitted.
-  - Read from `factory.yaml`, `workerDefaults` / `scorerDefaults`, worker, automation or scorer, and an automation's runner. Later layers win, and the result is merged over the compiled frontmatter. Scorers inherit the factory-level block. It is not read inside `harness` or `triggers`.
+  - Read from `factory.yaml`, `workerDefaults` / `scorerDefaults`, worker, automation or scorer, and its runner. Later layers win, and the result is merged over the compiled frontmatter. Scorers inherit the factory-level block. It is not read inside `harness` or `triggers`.
   - Maps merge one level deep. `imports`, `pre-steps`, `steps`, `pre-agent-steps`, `post-steps` and `protected-files` append. `engine`, `environment`, `concurrency` and all other values replace, so `network.allowed` replaces the compiled host list and `if` replaces the compiled filters and fork guard. An `engine` without `id` merges over the compiled engine.
 - `harness.auth`: `source: secret` sets the engine's API key variables in `engine.env` to `${{ secrets.<secretName> }}`; `source: environment` uses gh-aw's default secrets; `null` clears inherited auth. Auth without `source` passes through to `engine.auth` (gh-aw's OIDC form). Auth that cannot be applied warns.
 

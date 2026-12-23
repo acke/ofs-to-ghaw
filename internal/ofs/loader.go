@@ -518,6 +518,9 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 
 	if runnerName != "" {
 		eff.Runner = b.Runners[runnerName]
+		if eff.Runner != nil {
+			eff.XGhAw = MergeGhAw(eff.XGhAw, eff.Runner.XGhAw)
+		}
 	}
 	return eff
 }
