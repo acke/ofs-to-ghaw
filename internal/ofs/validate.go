@@ -2,6 +2,7 @@ package ofs
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -21,12 +22,18 @@ func (i Issue) String() string {
 
 // Validate checks OFS v0.2.0 structural and cross-file invariants.
 func Validate(b *FactoryBundle) []Issue {
-	var issues []Issue
+	issues := slices.Clone(b.LoadIssues)
 	addErr := func(path, msg string) {
 		issues = append(issues, Issue{Severity: "error", Path: path, Message: msg})
 	}
 	addWarn := func(path, msg string) {
 		issues = append(issues, Issue{Severity: "warning", Path: path, Message: msg})
+	}
+
+	noExtends := func(path string, extends any) {
+		if extends != nil {
+			addErr(path, "extends is not supported here; only factory.yaml can extend, from a local directory")
+		}
 	}
 
 	// 1. factory.yaml required fields
@@ -48,6 +55,7 @@ func Validate(b *FactoryBundle) []Issue {
 		if w.WorkerRole == "foreman" {
 			foremen++
 		}
+		noExtends(fmt.Sprintf("workers/%s/worker.md", slug), w.Extends)
 		if w.Runner != "" && b.Runners[w.Runner] == nil {
 			addErr(fmt.Sprintf("workers/%s/worker.md", slug), fmt.Sprintf("unknown runner %q", w.Runner))
 		}
@@ -64,9 +72,7 @@ func Validate(b *FactoryBundle) []Issue {
 		if bp.Worker != "" && b.Workers[bp.Worker] == nil {
 			addErr("factory.yaml", fmt.Sprintf("blueprint.worker %q not found in workers/", bp.Worker))
 		}
-		if bp.Start != nil && bp.Start.To != "" && bp.Stages[bp.Start.To] == nil {
-			addErr("factory.yaml", fmt.Sprintf("blueprint.start.to %q not found in blueprint.stages", bp.Start.To))
-		}
+		validateStart("blueprint", bp.Start, bp.Stages, addErr)
 		if bp.Extends != nil {
 			addErr("factory.yaml", "blueprint.extends is not supported")
 		}
@@ -76,6 +82,7 @@ func Validate(b *FactoryBundle) []Issue {
 	// 4. Automations references & trigger invariants (OFS §5.4)
 	for slug, a := range b.Automations {
 		p := fmt.Sprintf("automations/%s/automation.md", slug)
+		noExtends(p, a.Extends)
 		if a.Worker != "" && b.Workers[a.Worker] == nil {
 			addErr(p, fmt.Sprintf("unknown worker %q", a.Worker))
 		}
@@ -83,6 +90,9 @@ func Validate(b *FactoryBundle) []Issue {
 			addErr(p, fmt.Sprintf("unknown runner %q", a.Runner))
 		}
 		if a.Stage != "" {
+			if a.Worker != "" || a.Model != "" || a.Harness != nil || a.Runner != "" || a.Secrets != nil || a.MCPServers != nil || a.RequiredRepos != nil {
+				addErr(p, "an automation with a stage cannot set worker, model, harness, runner, secrets, mcpServers or requiredRepos (OFS §5.4)")
+			}
 			st, _ := b.Factory.Blueprint.Stage(a.Stage)
 			if st == nil && b.Stages[a.Stage] == nil {
 				addErr(p, fmt.Sprintf("unknown stage %q", a.Stage))
@@ -103,6 +113,10 @@ func Validate(b *FactoryBundle) []Issue {
 		}
 	}
 
+	for slug, r := range b.Runners {
+		noExtends(fmt.Sprintf("runners/%s.yaml", slug), r.Extends)
+	}
+
 	// 5. Webhooks required fields (OFS §5.6)
 	for slug, wh := range b.Webhooks {
 		if strings.TrimSpace(wh.SecretName) == "" {
@@ -116,6 +130,8 @@ func Validate(b *FactoryBundle) []Issue {
 		if strings.TrimSpace(sc.Name) == "" {
 			addErr(p, "name is required")
 		}
+		noExtends(p, sc.Extends)
+		validateScorer(b, sc, func(msg string) { addErr(p, msg) })
 		if sc.Runner != "" && b.Runners[sc.Runner] == nil {
 			addErr(p, fmt.Sprintf("unknown runner %q", sc.Runner))
 		}
@@ -127,6 +143,57 @@ func Validate(b *FactoryBundle) []Issue {
 	}
 
 	return issues
+}
+
+// validateScorer checks a scorer's target and labels.
+func validateScorer(b *FactoryBundle, sc *Scorer, addErr func(msg string)) {
+	targets := 0
+	for _, set := range []bool{len(sc.Workers) > 0, len(sc.Stages) > 0, sc.ScopeMode != ""} {
+		if set {
+			targets++
+		}
+	}
+	if targets != 1 {
+		addErr("set exactly one of workers, stages, or scopeMode: task")
+	}
+	for _, name := range sc.Stages {
+		if st, _ := b.Factory.Blueprint.Stage(name); st == nil {
+			addErr(fmt.Sprintf("unknown stage %q in scorer.stages", name))
+		}
+	}
+	if sc.PassingScore == nil {
+		addErr("passingScore is required")
+		return
+	}
+	if len(sc.Labels) < 2 {
+		addErr("labels needs at least 2 entries")
+		return
+	}
+	seen := map[string]bool{}
+	pass, fail := false, false
+	for _, l := range sc.Labels {
+		if seen[l.Value] {
+			addErr(fmt.Sprintf("label %q is used more than once", l.Value))
+		}
+		seen[l.Value] = true
+		pass = pass || l.Score >= *sc.PassingScore
+		fail = fail || l.Score < *sc.PassingScore
+	}
+	if !pass || !fail {
+		addErr("labels needs one score at or above passingScore and one below passingScore")
+	}
+}
+
+// validateStart checks that a scope starts at one of its own stages.
+func validateStart(at string, start *BlueprintStart, stages map[string]*BlueprintStage, addErr func(path, msg string)) {
+	if start == nil {
+		return
+	}
+	for _, edge := range start.To {
+		if stages[edge.Stage] == nil {
+			addErr("factory.yaml", fmt.Sprintf("%s: start.to %q is not one of its stages", at, edge.Stage))
+		}
+	}
 }
 
 // validateStages checks stage references. Transitions target a sibling stage or "end".
@@ -147,6 +214,7 @@ func validateStages(b *FactoryBundle, stages map[string]*BlueprintStage, addErr 
 				addErr("factory.yaml", fmt.Sprintf("%s: transition to unknown stage %q", at, edge.Stage))
 			}
 		}
+		validateStart(at, st.Start, st.Stages, addErr)
 		validateStages(b, st.Stages, addErr)
 	}
 }

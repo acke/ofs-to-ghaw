@@ -93,7 +93,12 @@ Features with no direct `gh-aw` equivalent are never silently ignored — the co
 - `harness.auth` with a secret for an engine and model whose key variable is unknown → warning, not applied.
 - `harness.reasoningLevel`, `secrets`, `requiredRepos`, runner `platform.arch`, `platform.linux`, `platform.mac`, `instanceShape` and `capabilities` → warning, not applied.
 - `platform.os: macos` or `windows` → error, because `gh-aw` only runs on Linux. `x-gh-aw.runs-on` overrides it.
-- `hooks` → informs that `gh-aw` enforces write boundaries via `safe-outputs` and `protected-files`.
+- `hooks` → error, because `gh-aw` cannot run them. Remove them or skip the automation.
+- `imports/` and `extends` outside `factory.yaml` → error.
+- `@every` schedules → error. Other shorthands such as `@daily` are expanded.
+- Skill files other than `SKILL.md` → warning, because the agent does not get them.
+- Scorers only score runs on `main` by default → warning for pull request automations. A partial `samplingRate` also warns and scores every run.
+- `benchmarks/` → not compiled.
 - External triggers (`webhook`, `linear`, `jira`, `slack`) → compiled to `repository_dispatch` + `workflow_dispatch` with setup guidance.
 
 ## Testing

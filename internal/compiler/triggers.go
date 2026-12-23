@@ -16,6 +16,7 @@ type TriggerResult struct {
 	IfExpr      string
 	IsPRTrigger bool
 	Diagnostics []Diagnostic
+	Err         error // a trigger that cannot be translated
 }
 
 const sameRepoPR = "github.event.pull_request.head.repo.full_name == github.repository"
@@ -35,6 +36,17 @@ var issueActions = map[string]string{
 	"issue_created": "opened",
 	"issue_opened":  "opened",
 	"issue_labeled": "labeled",
+}
+
+// cronShorthand expands the OFS shorthands, which GitHub Actions does not accept.
+var cronShorthand = map[string]string{
+	"@annually": "0 0 1 1 *",
+	"@yearly":   "0 0 1 1 *",
+	"@monthly":  "0 0 1 * *",
+	"@weekly":   "0 0 * * 0",
+	"@daily":    "0 0 * * *",
+	"@midnight": "0 0 * * *",
+	"@hourly":   "0 * * * *",
 }
 
 // CompileTriggers translates OFS automation triggers into gh-aw `on:` + root `if:`.
@@ -140,7 +152,16 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 		case "schedule":
 			g.event = "github.event_name == 'schedule'"
 			if t.Schedule != nil && strings.TrimSpace(t.Schedule.Cron) != "" {
-				entry := map[string]any{"cron": t.Schedule.Cron}
+				cron := strings.TrimSpace(t.Schedule.Cron)
+				if strings.HasPrefix(cron, "@") {
+					five, ok := cronShorthand[cron]
+					if !ok {
+						res.Err = fmt.Errorf("schedule %q is not supported; use a five-field cron expression", cron)
+						return res
+					}
+					cron = five
+				}
+				entry := map[string]any{"cron": cron}
 				if t.Schedule.Timezone != "" {
 					entry["timezone"] = t.Schedule.Timezone
 				}
