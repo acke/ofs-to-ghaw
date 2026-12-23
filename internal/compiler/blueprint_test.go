@@ -33,8 +33,17 @@ blueprint:
       to: end
 `
 
-// loadFactory writes files to a temporary factory, loads it, and requires it to be valid.
+// loadFactory loads files as a factory and requires it to be valid.
 func loadFactory(t *testing.T, files map[string]string) *ofs.FactoryBundle {
+	t.Helper()
+	b := loadUnchecked(t, files)
+	if issues := ofs.Validate(b); ofs.HasErrors(issues) {
+		t.Fatalf("invalid factory: %v", issues)
+	}
+	return b
+}
+
+func loadUnchecked(t *testing.T, files map[string]string) *ofs.FactoryBundle {
 	t.Helper()
 	root := t.TempDir()
 	for rel, content := range files {
@@ -49,9 +58,6 @@ func loadFactory(t *testing.T, files map[string]string) *ofs.FactoryBundle {
 	b, err := ofs.Load(root)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if issues := ofs.Validate(b); ofs.HasErrors(issues) {
-		t.Fatalf("invalid factory: %v", issues)
 	}
 	return b
 }

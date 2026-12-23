@@ -2,11 +2,13 @@ package compiler
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -79,11 +81,11 @@ func Compile(b *ofs.FactoryBundle, opts Options) (*Result, error) {
 	res := &Result{}
 
 	// Report factory-level OFS features that have no direct gh-aw equivalent.
-	if len(b.Factory.Hooks) > 0 {
+	if b.HasBenchmarks {
 		res.Diagnostics = append(res.Diagnostics, Diagnostic{
 			Level:   "info",
-			Source:  "factory.yaml",
-			Message: fmt.Sprintf("%d hook source(s) declared; gh-aw enforces security via safe-outputs and protected-files rather than runtime hooks", len(b.Factory.Hooks)),
+			Source:  "benchmarks/",
+			Message: "benchmarks are not compiled",
 		})
 	}
 	if len(b.Factory.CloudProviders) > 0 {
@@ -101,7 +103,7 @@ func Compile(b *ofs.FactoryBundle, opts Options) (*Result, error) {
 	}
 	sort.Strings(autoSlugs)
 
-	var compiledWorkflowNames []string
+	var compiled []compiledRun
 	for _, slug := range autoSlugs {
 		a := b.Automations[slug]
 		if a.Enabled != nil && !*a.Enabled {
@@ -128,7 +130,7 @@ func Compile(b *ofs.FactoryBundle, opts Options) (*Result, error) {
 				return nil, fmt.Errorf("compile automation %s: %w", run.automation.Slug, err)
 			}
 			res.Files = append(res.Files, gf)
-			compiledWorkflowNames = append(compiledWorkflowNames, wfName)
+			compiled = append(compiled, compiledRun{run, wfName})
 			res.Diagnostics = append(res.Diagnostics, diags...)
 		}
 	}
@@ -150,7 +152,7 @@ func Compile(b *ofs.FactoryBundle, opts Options) (*Result, error) {
 				res.Skipped = append(res.Skipped, Skipped{"scorer " + slug, reason, opts.Prefix + "scorer-" + slug + ".md"})
 				continue
 			}
-			gf, diags, err := compileScorer(b, sc, compiledWorkflowNames, opts)
+			gf, diags, err := compileScorer(b, sc, compiled, opts)
 			if err != nil {
 				return nil, fmt.Errorf("compile scorer %s: %w", slug, err)
 			}
@@ -186,6 +188,9 @@ func WriteFiles(outDir string, files []GeneratedFile) error {
 func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, next *handoff, opts Options) (GeneratedFile, string, []Diagnostic, error) {
 	eff := b.ResolveAutomation(a)
 	var diags []Diagnostic
+	if len(eff.Hooks) > 0 || next == nil && stagesHaveHooks(b, a, eff) {
+		return GeneratedFile{}, "", nil, errors.New("hooks apply to this automation, but gh-aw cannot run them, and OFS §4 requires rejecting the run. Remove the hooks, or set x-gh-aw.enabled: false")
+	}
 
 	forkGuard := opts.ForkGuard
 	if v, ok := eff.XGhAw["fork-guard"]; ok {
@@ -199,6 +204,9 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, next *handoff, o
 	}
 
 	trig := CompileTriggers(a, forkGuard)
+	if trig.Err != nil {
+		return GeneratedFile{}, "", nil, trig.Err
+	}
 	if next != nil && next.stage {
 		trig.On = map[string]any{"workflow_dispatch": map[string]any{"inputs": map[string]any{"context": contextInput}}}
 	}
@@ -320,7 +328,29 @@ func protectedFiles(ext map[string]any) ([]string, error) {
 	return out, nil
 }
 
-func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string, opts Options) (GeneratedFile, []Diagnostic, error) {
+// compiledRun is a generated agent workflow and its name.
+type compiledRun struct {
+	workflowRun
+	name string
+}
+
+// scoredBy reports whether a scorer targets this workflow. One agent plays every stage
+// unless stages are split, so its workflow covers all of them.
+func (r compiledRun) scoredBy(b *ofs.FactoryBundle, sc *ofs.Scorer) bool {
+	eff := b.ResolveAutomation(r.automation)
+	switch {
+	case len(sc.Workers) > 0:
+		return eff.Worker != nil && slices.Contains(sc.Workers, eff.Worker.Slug)
+	case len(sc.Stages) > 0 && r.automation.Stage != "":
+		return slices.Contains(sc.Stages, r.automation.Stage)
+	case len(sc.Stages) > 0:
+		return r.handoff == nil && followsBlueprint(b, eff)
+	default:
+		return true
+	}
+}
+
+func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, runs []compiledRun, opts Options) (GeneratedFile, []Diagnostic, error) {
 	eff := b.ResolveScorer(sc)
 	var diags []Diagnostic
 
@@ -331,6 +361,32 @@ func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string,
 
 	onBlock := map[string]any{
 		"workflow_dispatch": map[string]any{},
+	}
+	warn := func(msg string) {
+		diags = append(diags, Diagnostic{Level: "warning", Source: sc.Slug, Message: msg})
+	}
+	var workflowNames, onPRs []string
+	for _, r := range runs {
+		if !r.scoredBy(b, sc) {
+			continue
+		}
+		workflowNames = append(workflowNames, r.name)
+		if slices.ContainsFunc(r.automation.Triggers, func(t ofs.Trigger) bool { return prActions[t.Event] != "" }) {
+			onPRs = append(onPRs, r.automation.Slug)
+		}
+	}
+	switch {
+	case sc.SamplingRate != nil && *sc.SamplingRate == 0:
+		workflowNames = nil // OFS §5.7: 0 disables automatic scoring
+	case len(workflowNames) == 0:
+		warn("no generated workflow matches its workers or stages, so it can only run by hand")
+	case len(onPRs) > 0 && eff.XGhAw["on"] == nil:
+		// gh-aw rejects workflow_run without specific branches, and a pull request run
+		// belongs to the pull request's branch.
+		warn(fmt.Sprintf("only runs on main are scored, so pull request runs of %s are not; set x-gh-aw.on.workflow_run to add branches", strings.Join(onPRs, ", ")))
+	}
+	if sc.SamplingRate != nil && *sc.SamplingRate > 0 && *sc.SamplingRate < 100 {
+		warn(fmt.Sprintf("samplingRate %g is not applied; every matching run is scored", *sc.SamplingRate))
 	}
 	if len(workflowNames) > 0 {
 		onBlock["workflow_run"] = map[string]any{
@@ -386,7 +442,14 @@ func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string,
 		fmt.Fprintf(&body, "- **Output format**: `%s`\n", sc.Output)
 	}
 	if len(sc.Labels) > 0 {
-		fmt.Fprintf(&body, "- **Labels**: `%s`\n", strings.Join(sc.Labels, "`, `"))
+		body.WriteString("- **Labels**, answer with exactly one:\n")
+		for _, l := range sc.Labels {
+			line := fmt.Sprintf("  - `%s` (score %g)", l.Value, l.Score)
+			if l.Description != "" {
+				line += ": " + strings.TrimSpace(l.Description)
+			}
+			body.WriteString(line + "\n")
+		}
 	}
 	if sc.Body != "" {
 		body.WriteString("\n## Rubric\n\n")
@@ -480,6 +543,13 @@ func compileNetwork(np *ofs.NetworkPolicy, extraHosts []string) any {
 	allowed := []string{"defaults"}
 	var blocked []string
 	if np != nil {
+		// An empty policy denies everything; MCP servers and the engine still need their hosts.
+		if len(np.AllowedHosts) == 0 && len(np.DeniedHosts) == 0 {
+			if len(extraHosts) == 0 {
+				return map[string]any{}
+			}
+			allowed = nil
+		}
 		for _, h := range np.AllowedHosts {
 			allowed = appendUnique(allowed, h)
 		}
@@ -488,7 +558,7 @@ func compileNetwork(np *ofs.NetworkPolicy, extraHosts []string) any {
 	for _, h := range extraHosts {
 		allowed = appendUnique(allowed, h)
 	}
-	if len(allowed) == 1 && len(blocked) == 0 {
+	if len(blocked) == 0 && slices.Equal(allowed, []string{"defaults"}) {
 		return "defaults"
 	}
 	out := map[string]any{"allowed": allowed}
@@ -516,6 +586,11 @@ func unmappedSettings(source string, eff *ofs.EffectiveConfig) []Diagnostic {
 			names = append(names, r.Owner+"/"+r.Name)
 		}
 		warn("requiredRepos (%s) are not checked out", strings.Join(names, ", "))
+	}
+	for _, sk := range eff.Skills {
+		if len(sk.OtherFiles) > 0 {
+			warn("skill %s: only the SKILL.md text reaches the agent, not %s", sk.Name, strings.Join(sk.OtherFiles, ", "))
+		}
 	}
 	if r := eff.Runner; r != nil {
 		var ignored []string

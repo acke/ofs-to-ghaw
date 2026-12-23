@@ -3,6 +3,7 @@ package ofs
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -88,6 +89,9 @@ func mergeBundles(base, child *FactoryBundle) *FactoryBundle {
 		Scorers:     make(map[string]*Scorer, len(base.Scorers)+len(child.Scorers)),
 		Stages:      make(map[string]*StageFile, len(base.Stages)+len(child.Stages)),
 		Skills:      make(map[string]*Skill, len(base.Skills)+len(child.Skills)),
+
+		HasBenchmarks: base.HasBenchmarks || child.HasBenchmarks,
+		LoadIssues:    slices.Concat(base.LoadIssues, child.LoadIssues),
 	}
 
 	for k, v := range base.Skills {
@@ -239,8 +243,8 @@ func mergeWorkerDefaults(base, child *WorkerDefaults) *WorkerDefaults {
 		out.MCPServers = child.MCPServers
 	}
 	out.NetworkPolicy = mergeNetworkPolicy(out.NetworkPolicy, child.NetworkPolicy)
-	if len(child.Hooks) > 0 {
-		out.Hooks = append(append([]HookSource{}, out.Hooks...), child.Hooks...)
+	if child.Hooks != nil {
+		out.Hooks = child.Hooks
 	}
 	out.XGhAw = MergeGhAw(out.XGhAw, child.XGhAw)
 	return out
@@ -285,6 +289,9 @@ func mergeWorker(base, child *Worker) *Worker {
 	if child.Path != "" {
 		out.Path = child.Path
 	}
+	if child.Extends != nil {
+		out.Extends = child.Extends
+	}
 	if child.Description != "" {
 		out.Description = child.Description
 	}
@@ -307,8 +314,8 @@ func mergeWorker(base, child *Worker) *Worker {
 	if len(child.RequiredRepos) > 0 {
 		out.RequiredRepos = union(out.RequiredRepos, child.RequiredRepos)
 	}
-	if len(child.Hooks) > 0 {
-		out.Hooks = append(append([]HookSource{}, out.Hooks...), child.Hooks...)
+	if child.Hooks != nil {
+		out.Hooks = child.Hooks
 	}
 	out.NetworkPolicy = mergeNetworkPolicy(out.NetworkPolicy, child.NetworkPolicy)
 	out.XGhAw = MergeGhAw(out.XGhAw, child.XGhAw)
@@ -334,6 +341,9 @@ func mergeAutomation(base, child *Automation) *Automation {
 	out := cloneAutomation(base)
 	if child.Path != "" {
 		out.Path = child.Path
+	}
+	if child.Extends != nil {
+		out.Extends = child.Extends
 	}
 	if child.DisplayName != "" {
 		out.DisplayName = child.DisplayName

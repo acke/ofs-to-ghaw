@@ -63,7 +63,7 @@ func planRuns(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) ([]workflow
 	}
 
 	bp := b.Factory.Blueprint
-	if bp.Start == nil || bp.Stages[bp.Start.To] == nil {
+	if bp.Start == nil || len(bp.Start.To) == 0 {
 		return nil, nil, nil, fmt.Errorf("split-stages needs blueprint.start.to to name a stage")
 	}
 	base := opts.Prefix + a.Slug
@@ -72,16 +72,20 @@ func planRuns(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) ([]workflow
 		title = b.Factory.Name + ": " + a.Slug
 	}
 
-	first := base + "-" + bp.Start.To
-	runs := []workflowRun{{a, &handoff{
-		targets: []string{first},
-		text: fmt.Sprintf("Do not do the work of the stages yourself. Gather what the first stage needs, then start workflow `%s` once. "+
-			"If the trigger needs no work, do not start it.", first),
-	}}}
+	first := &handoff{}
+	first.direct(base, &ofs.BlueprintStage{To: bp.Start.To})
+	first.text = "Do not do the work of the stages yourself. Gather what the first stage needs, then start it. " +
+		"If the trigger needs no work, do not start anything.\n\n" + first.text
+	runs := []workflowRun{{a, first}}
 	var gates []GeneratedFile
 	var diags []Diagnostic
 
-	order := []string{bp.Start.To}
+	var order []string
+	for _, edge := range bp.Start.To {
+		if !slices.Contains(order, edge.Stage) {
+			order = append(order, edge.Stage)
+		}
+	}
 	for i := 0; i < len(order); i++ {
 		name := order[i]
 		st := bp.Stages[name]
@@ -159,7 +163,7 @@ func ungatedLoop(bp *ofs.Blueprint, names []string) string {
 // direct lets the agent start the next stage itself.
 func (h *handoff) direct(base string, st *ofs.BlueprintStage) {
 	var sb strings.Builder
-	sb.WriteString("When the stage is done, take the first option that applies:\n\n")
+	sb.WriteString("When this is done, take the first option that applies:\n\n")
 	for _, edge := range st.To {
 		action := "Finish. Do not start a workflow."
 		if edge.Stage != "end" {

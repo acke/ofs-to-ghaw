@@ -17,6 +17,9 @@ type FactoryBundle struct {
 	Scorers     map[string]*Scorer
 	Stages      map[string]*StageFile
 	Skills      map[string]*Skill
+
+	HasBenchmarks bool    // benchmarks/ exists; its content is not loaded
+	LoadIssues    []Issue // problems found while reading files, reported by Validate
 }
 
 // Factory represents factory.yaml (OFS v0.2.0 §5.1).
@@ -47,6 +50,7 @@ type Repository struct {
 	CodeForge string `yaml:"codeForge,omitempty"`
 	URL       string `yaml:"url,omitempty"`
 	Repo      string `yaml:"repo,omitempty"`
+	Deferred  bool   `yaml:"deferred,omitempty"`
 }
 
 // Integration represents an external integration (slack, linear, jira, etc.).
@@ -61,6 +65,8 @@ type HookSource struct {
 	Repository *Repository `yaml:"repository,omitempty"`
 	Path       string      `yaml:"path,omitempty"`
 	Strict     bool        `yaml:"strict,omitempty"`
+	OnAsk      string      `yaml:"onAsk,omitempty"`
+	AllowDefer bool        `yaml:"allowDeferred,omitempty"`
 }
 
 // NetworkPolicy declares outbound egress rules (OFS common.schema.json).
@@ -131,22 +137,24 @@ type Blueprint struct {
 	Stages  map[string]*BlueprintStage `yaml:"stages,omitempty"`
 }
 
-// BlueprintStart declares the entry stage.
+// BlueprintStart declares the entry stage, or conditions that choose one.
 type BlueprintStart struct {
-	To string `yaml:"to"`
+	To BlueprintEdges `yaml:"to"`
 }
 
 // BlueprintStage is a leaf stage with a prompt, or a nested scope with its own stages.
 type BlueprintStage struct {
-	Worker  string                     `yaml:"worker,omitempty"`
-	Extends any                        `yaml:"extends,omitempty"`
-	Inputs  string                     `yaml:"inputs,omitempty"`
-	Outputs string                     `yaml:"outputs,omitempty"`
-	Prompt  StagePrompt                `yaml:"prompt,omitempty"`
-	Gates   map[string]*BlueprintGate  `yaml:"gates,omitempty"`
-	To      BlueprintEdges             `yaml:"to,omitempty"`
-	Start   *BlueprintStart            `yaml:"start,omitempty"`
-	Stages  map[string]*BlueprintStage `yaml:"stages,omitempty"`
+	DisplayName string                     `yaml:"displayName,omitempty"`
+	Description string                     `yaml:"description,omitempty"`
+	Worker      string                     `yaml:"worker,omitempty"`
+	Extends     any                        `yaml:"extends,omitempty"`
+	Inputs      string                     `yaml:"inputs,omitempty"`
+	Outputs     string                     `yaml:"outputs,omitempty"`
+	Prompt      StagePrompt                `yaml:"prompt,omitempty"`
+	Gates       map[string]*BlueprintGate  `yaml:"gates,omitempty"`
+	To          BlueprintEdges             `yaml:"to,omitempty"`
+	Start       *BlueprintStart            `yaml:"start,omitempty"`
+	Stages      map[string]*BlueprintStage `yaml:"stages,omitempty"`
 }
 
 // StagePrompt is inline text or `{ file: <path> }`. The loader reads File into Text.
@@ -216,6 +224,7 @@ type Worker struct {
 	Body          string                    `yaml:"-"`
 	Skills        map[string]*Skill         `yaml:"-"`
 	Extends       any                       `yaml:"extends,omitempty"`
+	Params        any                       `yaml:"params,omitempty"`
 	Description   string                    `yaml:"description,omitempty"`
 	WorkerRole    string                    `yaml:"workerRole,omitempty"`
 	SpawnableBy   []string                  `yaml:"spawnableBy,omitempty"`
@@ -261,6 +270,7 @@ type Trigger struct {
 
 // InlineSchedule defines a cron schedule for provider=schedule, event=cron_fired.
 type InlineSchedule struct {
+	Name     string `yaml:"name,omitempty"`
 	Cron     string `yaml:"cron"`
 	Timezone string `yaml:"timezone,omitempty"`
 }
@@ -309,7 +319,7 @@ type Scorer struct {
 	Stages       []string                  `yaml:"stages,omitempty"`
 	ScopeMode    string                    `yaml:"scopeMode,omitempty"`
 	Output       string                    `yaml:"output,omitempty"`
-	Labels       []string                  `yaml:"labels,omitempty"`
+	Labels       []ScorerLabel             `yaml:"labels,omitempty"`
 	PassingScore *float64                  `yaml:"passingScore,omitempty"`
 	SamplingRate *float64                  `yaml:"samplingRate,omitempty"`
 	Model        string                    `yaml:"model,omitempty"`
@@ -320,12 +330,20 @@ type Scorer struct {
 	XGhAw        map[string]any            `yaml:"x-gh-aw,omitempty"`
 }
 
+// ScorerLabel is one classification a scorer can return.
+type ScorerLabel struct {
+	Value       string  `yaml:"value"`
+	Score       float64 `yaml:"score"`
+	Description string  `yaml:"description,omitempty"`
+}
+
 // Skill represents an Agent Skill (SKILL.md).
 type Skill struct {
-	Name        string `yaml:"name"`
-	Description string `yaml:"description,omitempty"`
-	Path        string `yaml:"-"`
-	Body        string `yaml:"-"`
+	Name        string   `yaml:"name"`
+	Description string   `yaml:"description,omitempty"`
+	Path        string   `yaml:"-"`
+	Body        string   `yaml:"-"`
+	OtherFiles  []string `yaml:"-"` // files next to SKILL.md, relative to it
 }
 
 // EffectiveConfig holds the §4-resolved execution settings for an automation or scorer.
@@ -338,6 +356,7 @@ type EffectiveConfig struct {
 	RequiredRepos []Repository
 	MCPServers    map[string]MCPServerEntry
 	NetworkPolicy *NetworkPolicy
+	Hooks         []HookSource
 	Skills        []*Skill
 	XGhAw         map[string]any
 }
