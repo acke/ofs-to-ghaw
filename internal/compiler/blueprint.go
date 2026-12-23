@@ -55,7 +55,7 @@ func blueprintLimits(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.Effective
 		diags = append(diags, Diagnostic{Level: "warning", Source: a.Slug, Message: msg})
 	}
 	if len(gates) > 0 {
-		warn(fmt.Sprintf("gates (%s) are only prompt text: nothing stops the agent from continuing without approval", strings.Join(gates, ", ")))
+		warn(fmt.Sprintf("gates (%s) are only prompt text: nothing stops the agent from continuing without approval. x-gh-aw.split-stages: true enforces them", strings.Join(gates, ", ")))
 	}
 	if len(workers) > 0 {
 		warn(fmt.Sprintf("one agent runs every stage, so these stages do not use their own worker's model, skills or permissions: %s", strings.Join(workers, ", ")))
@@ -70,12 +70,13 @@ func renderBlueprint(sb *strings.Builder, b *ofs.FactoryBundle) {
 		fmt.Fprintf(sb, "Start at stage **`%s`** and follow transitions in order.\n\n", bp.Start.To)
 	}
 	for _, name := range slices.Sorted(maps.Keys(bp.Stages)) {
-		renderStage(sb, b, name)
+		renderStage(sb, b, name, true)
 	}
 }
 
 // renderStage writes a stage, the stages nested in it, and its stages/<name>.md text.
-func renderStage(sb *strings.Builder, b *ofs.FactoryBundle, name string) {
+// routing includes its gates and transitions.
+func renderStage(sb *strings.Builder, b *ofs.FactoryBundle, name string, routing bool) {
 	fmt.Fprintf(sb, "### Stage: %s\n\n", name)
 	st, _ := b.Factory.Blueprint.Stage(name)
 	if st == nil {
@@ -92,7 +93,7 @@ func renderStage(sb *strings.Builder, b *ofs.FactoryBundle, name string) {
 		item("Instructions", st.Prompt.Text)
 	}
 	for _, name := range slices.Sorted(maps.Keys(st.Gates)) {
-		if g := st.Gates[name]; g != nil {
+		if g := st.Gates[name]; g != nil && routing {
 			when := "always"
 			if w := strings.TrimSpace(g.When); w != "" {
 				when = "when " + w
@@ -101,6 +102,9 @@ func renderStage(sb *strings.Builder, b *ofs.FactoryBundle, name string) {
 		}
 	}
 	for _, edge := range st.To {
+		if !routing {
+			break
+		}
 		if edge.When == "" {
 			item("Next", "`"+edge.Stage+"`")
 		} else {
@@ -123,6 +127,6 @@ func renderStage(sb *strings.Builder, b *ofs.FactoryBundle, name string) {
 		sb.WriteString(text + "\n\n")
 	}
 	for _, child := range slices.Sorted(maps.Keys(st.Stages)) {
-		renderStage(sb, b, child)
+		renderStage(sb, b, child, routing)
 	}
 }

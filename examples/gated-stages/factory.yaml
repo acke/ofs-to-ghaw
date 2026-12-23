@@ -1,0 +1,41 @@
+schemaVersion: "0.2.0"
+name: gated-stages
+description: Two stages with a human approval between them.
+
+repositories:
+  - owner: acme-org
+    name: storefront
+
+workerDefaults:
+  harness:
+    type: claude-code
+
+blueprint:
+  worker: foreman
+  start:
+    to: plan
+  stages:
+    plan:
+      worker: planner
+      outputs: A short plan and the files it touches.
+      prompt: Write a plan of at most ten lines for the issue. Do not change any files.
+      gates:
+        signoff:
+          prompt: Is this plan safe to build?
+          outputs: Any limits the builder must follow.
+      to:
+        - stage: build
+          when: The issue is clear enough to build.
+        - stage: end
+          when: The issue needs no code change.
+    build:
+      worker: builder
+      inputs: The approved plan and the approver's answer.
+      outputs: A draft pull request.
+      prompt: Make the change in the plan and open a draft pull request.
+      to: end
+
+x-gh-aw:
+  enabled: true
+  split-stages: true
+  max-ai-credits: 100

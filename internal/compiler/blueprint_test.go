@@ -57,7 +57,7 @@ func loadFactory(t *testing.T, files map[string]string) *ofs.FactoryBundle {
 }
 
 func blueprintFiles(factory string) map[string]string {
-	const trigger = "triggers: [{provider: github, event: push}]\n"
+	const trigger = "triggers: [{provider: github, event: push, filter: {branches: [main]}}]\n"
 	return map[string]string{
 		"factory.yaml":                     factory,
 		"stages/plan.md":                   "Write a plan.",

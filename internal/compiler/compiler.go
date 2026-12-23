@@ -116,13 +116,21 @@ func Compile(b *ofs.FactoryBundle, opts Options) (*Result, error) {
 			res.Skipped = append(res.Skipped, Skipped{"automation " + slug, reason, opts.Prefix + slug + ".md"})
 			continue
 		}
-		gf, wfName, diags, err := compileAutomation(b, a, opts)
+		runs, gates, diags, err := planRuns(b, a, opts)
 		if err != nil {
 			return nil, fmt.Errorf("compile automation %s: %w", slug, err)
 		}
-		res.Files = append(res.Files, gf)
-		compiledWorkflowNames = append(compiledWorkflowNames, wfName)
+		res.Files = append(res.Files, gates...)
 		res.Diagnostics = append(res.Diagnostics, diags...)
+		for _, run := range runs {
+			gf, wfName, diags, err := compileAutomation(b, run.automation, run.handoff, opts)
+			if err != nil {
+				return nil, fmt.Errorf("compile automation %s: %w", run.automation.Slug, err)
+			}
+			res.Files = append(res.Files, gf)
+			compiledWorkflowNames = append(compiledWorkflowNames, wfName)
+			res.Diagnostics = append(res.Diagnostics, diags...)
+		}
 	}
 
 	// Optional scorers -> LLM-as-a-judge evaluation workflows.
@@ -151,6 +159,13 @@ func Compile(b *ofs.FactoryBundle, opts Options) (*Result, error) {
 		}
 	}
 
+	seen := map[string]bool{}
+	for _, f := range res.Files {
+		if seen[f.RelPath] {
+			return nil, fmt.Errorf("two workflows would be written to %s; rename an automation or stage", f.RelPath)
+		}
+		seen[f.RelPath] = true
+	}
 	return res, nil
 }
 
@@ -168,7 +183,7 @@ func WriteFiles(outDir string, files []GeneratedFile) error {
 	return nil
 }
 
-func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (GeneratedFile, string, []Diagnostic, error) {
+func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, next *handoff, opts Options) (GeneratedFile, string, []Diagnostic, error) {
 	eff := b.ResolveAutomation(a)
 	var diags []Diagnostic
 
@@ -184,6 +199,9 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 	}
 
 	trig := CompileTriggers(a, forkGuard)
+	if next != nil && next.stage {
+		trig.On = map[string]any{"workflow_dispatch": map[string]any{"inputs": map[string]any{"context": contextInput}}}
+	}
 	diags = append(diags, trig.Diagnostics...)
 
 	eng := CompileEngine(a.Slug, eff, opts.DefaultEngine)
@@ -248,8 +266,12 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 
 	fm = applyExtension(fm, eff.XGhAw)
 
-	diags = append(diags, blueprintLimits(b, a, eff)...)
-	body := renderAutomationBody(b, a, eff, title, trig.IsPRTrigger, protected)
+	if next == nil {
+		diags = append(diags, blueprintLimits(b, a, eff)...)
+	} else if err := next.apply(fm); err != nil {
+		return GeneratedFile{}, "", nil, err
+	}
+	body := renderAutomationBody(b, a, next, eff, title, trig.IsPRTrigger, protected)
 	content, err := renderWorkflowMarkdown(fm, body)
 	if err != nil {
 		return GeneratedFile{}, "", diags, err
@@ -269,10 +291,10 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 }
 
 // applyExtension overlays x-gh-aw on the compiled frontmatter. CompileEngine has
-// already resolved engine; enabled, fork-guard and protected-files are compiler settings.
+// already resolved engine; enabled, fork-guard, protected-files and split-stages are compiler settings.
 func applyExtension(fm, ext map[string]any) map[string]any {
 	ext = maps.Clone(ext)
-	for _, k := range []string{"enabled", "engine", "fork-guard", "protected-files"} {
+	for _, k := range []string{"enabled", "engine", "fork-guard", "protected-files", "split-stages"} {
 		delete(ext, k)
 	}
 	return ofs.MergeGhAw(fm, ext)
@@ -519,7 +541,7 @@ func unmappedSettings(source string, eff *ofs.EffectiveConfig) []Diagnostic {
 	return diags
 }
 
-func renderAutomationBody(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.EffectiveConfig, title string, isPR bool, protected []string) string {
+func renderAutomationBody(b *ofs.FactoryBundle, a *ofs.Automation, next *handoff, eff *ofs.EffectiveConfig, title string, isPR bool, protected []string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# %s\n\n", title)
 	fmt.Fprintf(&sb, "<!-- Compiled from Open Factory Spec (v%s): factory=%s, automation=%s -->\n\n",
@@ -548,9 +570,11 @@ func renderAutomationBody(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.Effe
 		sb.WriteString("\n\n")
 	}
 
-	if a.Stage != "" {
+	if next != nil {
+		next.render(&sb, b, a.Stage)
+	} else if a.Stage != "" {
 		sb.WriteString("## Blueprint stage\n\n")
-		renderStage(&sb, b, a.Stage)
+		renderStage(&sb, b, a.Stage, true)
 	} else if followsBlueprint(b, eff) {
 		renderBlueprint(&sb, b)
 	}
