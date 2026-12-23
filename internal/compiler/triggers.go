@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/acke/ofs-to-ghaw/internal/ofs"
@@ -16,138 +18,156 @@ type TriggerResult struct {
 	Diagnostics []Diagnostic
 }
 
+const sameRepoPR = "github.event.pull_request.head.repo.full_name == github.repository"
+
+// prActions and issueActions map OFS GitHub events to Actions activity types.
+var prActions = map[string]string{
+	"pull_request_opened":           "opened",
+	"pull_request_ready_for_review": "ready_for_review",
+	"pull_request_synchronize":      "synchronize",
+	"pull_request_updated":          "synchronize",
+	"pull_request_labeled":          "labeled",
+	"pull_request_closed":           "closed",
+	"pull_request_merged":           "closed",
+}
+
+var issueActions = map[string]string{
+	"issue_created": "opened",
+	"issue_opened":  "opened",
+	"issue_labeled": "labeled",
+}
+
 // CompileTriggers translates OFS automation triggers into gh-aw `on:` + root `if:`.
 func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
-	res := TriggerResult{
-		On: make(map[string]any),
+	res := TriggerResult{On: make(map[string]any)}
+	warn := func(format string, args ...any) {
+		res.Diagnostics = append(res.Diagnostics, Diagnostic{Level: "warning", Source: a.Slug, Message: fmt.Sprintf(format, args...)})
 	}
-	var ifClauses []string
 
 	if len(a.Triggers) == 0 {
 		res.On["workflow_dispatch"] = map[string]any{}
 		return res
 	}
 
-	// Single label-filtered PR trigger -> idiomatic gh-aw `label_command`.
-	if len(a.Triggers) == 1 {
-		t := a.Triggers[0]
-		if t.Provider == "github" && t.Event == "pull_request_labeled" {
-			if lbl, ok := stringFilter(t.Filter, "label"); ok && lbl != "" {
-				res.On["label_command"] = map[string]any{
-					"name":   lbl,
-					"events": []string{"pull_request"},
-				}
-				res.IsPRTrigger = true
-				if forkGuard {
-					ifClauses = append(ifClauses, "github.event.pull_request.head.repo.full_name == github.repository")
-				}
-				res.IfExpr = joinIf(ifClauses)
-				return res
-			}
-		}
-	}
-
-	var prTypes []string
-	var issueTypes []string
+	var prTypes, issueTypes, dispatchTypes, prPaths []string
 	var schedules []map[string]any
-	var dispatchTypes []string
-	var prPaths []string
+	// guards holds one entry per trigger: the event it fires on and its filter conditions.
+	var guards []triggerGuard
 
 	for _, t := range a.Triggers {
+		var g triggerGuard
+		used := map[string]bool{}
+
 		switch t.Provider {
 		case "github":
-			switch t.Event {
-			case "pull_request_opened":
-				prTypes = appendUnique(prTypes, "opened")
-				res.IsPRTrigger = true
-			case "pull_request_ready_for_review":
-				prTypes = appendUnique(prTypes, "ready_for_review")
-				res.IsPRTrigger = true
-			case "pull_request_synchronize", "pull_request_updated":
-				prTypes = appendUnique(prTypes, "synchronize")
-				res.IsPRTrigger = true
-			case "pull_request_labeled":
-				prTypes = appendUnique(prTypes, "labeled")
-				res.IsPRTrigger = true
-				if lbl, ok := stringFilter(t.Filter, "label"); ok && lbl != "" {
-					ifClauses = append(ifClauses, fmt.Sprintf("github.event.label.name == '%s'", escapeSingleQuotes(lbl)))
-				}
-			case "pull_request_closed":
-				prTypes = appendUnique(prTypes, "closed")
-				res.IsPRTrigger = true
-			case "pull_request_merged":
-				prTypes = appendUnique(prTypes, "closed")
-				res.IsPRTrigger = true
-				ifClauses = append(ifClauses, "github.event.pull_request.merged == true")
-			case "issue_created", "issue_opened":
-				issueTypes = appendUnique(issueTypes, "opened")
-			case "issue_labeled":
-				issueTypes = appendUnique(issueTypes, "labeled")
-				if lbl, ok := stringFilter(t.Filter, "label"); ok && lbl != "" {
-					ifClauses = append(ifClauses, fmt.Sprintf("github.event.label.name == '%s'", escapeSingleQuotes(lbl)))
-				}
-			case "issue_comment_created":
-				res.On["issue_comment"] = map[string]any{"types": []string{"created"}}
-			case "push":
-				pushCfg := map[string]any{}
-				if br, ok := stringSliceFilter(t.Filter, "branches"); ok && len(br) > 0 {
-					pushCfg["branches"] = br
-				}
-				if p, ok := stringSliceFilter(t.Filter, "paths"); ok && len(p) > 0 {
-					pushCfg["paths"] = p
-				}
-				res.On["push"] = pushCfg
-			case "release_published":
-				res.On["release"] = map[string]any{"types": []string{"published"}}
-			case "workflow_run_completed":
-				wr := map[string]any{
-					"types":    []string{"completed"},
-					"branches": []string{"main"},
-				}
-				if wf, ok := stringSliceFilter(t.Filter, "workflows"); ok && len(wf) > 0 {
-					wr["workflows"] = wf
-				}
-				if br, ok := stringSliceFilter(t.Filter, "branches"); ok && len(br) > 0 {
-					wr["branches"] = br
-				}
-				res.On["workflow_run"] = wr
-			default:
-				dispatchTypes = appendUnique(dispatchTypes, fmt.Sprintf("github-%s", sanitizeEvent(t.Event)))
-				res.Diagnostics = append(res.Diagnostics, Diagnostic{
-					Level:   "warning",
-					Source:  a.Slug,
-					Message: fmt.Sprintf("unmapped GitHub event %q compiled to repository_dispatch", t.Event),
-				})
+			prAction, isPR := prActions[t.Event]
+			issueAction, isIssue := issueActions[t.Event]
+
+			if repos, ok := stringSliceFilter(t.Filter, "repos"); ok {
+				used["repos"] = true
+				g.conds = append(g.conds, anyOf("github.repository == '%s'", repos))
 			}
-			if p, ok := stringSliceFilter(t.Filter, "paths"); ok && len(p) > 0 && res.IsPRTrigger {
-				for _, pat := range p {
-					prPaths = appendUnique(prPaths, pat)
+			labels, labelKey := labelFilter(t.Filter)
+
+			switch {
+			case isPR:
+				res.IsPRTrigger = true
+				g.event = "github.event_name == 'pull_request' && github.event.action == '" + prAction + "'"
+				if forkGuard {
+					g.conds = append(g.conds, sameRepoPR)
 				}
+				if t.Event == "pull_request_merged" {
+					g.conds = append(g.conds, "github.event.pull_request.merged == true")
+				}
+				paths, hasPaths := stringSliceFilter(t.Filter, "paths")
+				if hasPaths {
+					used["paths"] = true
+					for _, p := range paths {
+						prPaths = appendUnique(prPaths, p)
+					}
+				}
+				used[labelKey] = true
+				// A lone label trigger is gh-aw's idiomatic label_command.
+				if len(a.Triggers) == 1 && prAction == "labeled" && len(labels) > 0 && !hasPaths {
+					var name any = labels
+					if len(labels) == 1 {
+						name = labels[0]
+					}
+					res.On["label_command"] = map[string]any{"name": name, "events": []string{"pull_request"}}
+					break
+				}
+				prTypes = appendUnique(prTypes, prAction)
+				g.addLabels(labels, prAction, "github.event.pull_request")
+			case isIssue:
+				used[labelKey] = true
+				issueTypes = appendUnique(issueTypes, issueAction)
+				g.event = "github.event_name == 'issues' && github.event.action == '" + issueAction + "'"
+				g.addLabels(labels, issueAction, "github.event.issue")
+			case t.Event == "issue_comment_created":
+				used[labelKey] = true
+				res.On["issue_comment"] = map[string]any{"types": []string{"created"}}
+				g.event = "github.event_name == 'issue_comment'"
+				g.addLabels(labels, "created", "github.event.issue")
+			case t.Event == "push":
+				cfg := map[string]any{}
+				for _, key := range []string{"branches", "paths"} {
+					if v, ok := stringSliceFilter(t.Filter, key); ok {
+						used[key] = true
+						cfg[key] = v
+					}
+				}
+				res.On["push"] = cfg
+				g.event = "github.event_name == 'push'"
+			case t.Event == "release_published":
+				res.On["release"] = map[string]any{"types": []string{"published"}}
+				g.event = "github.event_name == 'release'"
+			case t.Event == "workflow_run_completed":
+				cfg := map[string]any{"types": []string{"completed"}, "branches": []string{"main"}}
+				for _, key := range []string{"workflows", "branches"} {
+					if v, ok := stringSliceFilter(t.Filter, key); ok {
+						used[key] = true
+						cfg[key] = v
+					}
+				}
+				res.On["workflow_run"] = cfg
+				g.event = "github.event_name == 'workflow_run'"
+			default:
+				eventType := "github-" + sanitizeEvent(t.Event)
+				dispatchTypes = appendUnique(dispatchTypes, eventType)
+				g.event = dispatchEvent(eventType)
+				warn("unmapped GitHub event %q compiled to repository_dispatch", t.Event)
 			}
 		case "schedule":
+			g.event = "github.event_name == 'schedule'"
 			if t.Schedule != nil && strings.TrimSpace(t.Schedule.Cron) != "" {
-				schedules = append(schedules, map[string]any{"cron": t.Schedule.Cron})
-				if t.Schedule.Timezone != "" && strings.ToUpper(t.Schedule.Timezone) != "UTC" {
-					res.Diagnostics = append(res.Diagnostics, Diagnostic{
-						Level:   "warning",
-						Source:  a.Slug,
-						Message: fmt.Sprintf("GitHub Actions cron runs in UTC; OFS schedule.timezone %q must be adjusted manually", t.Schedule.Timezone),
-					})
+				entry := map[string]any{"cron": t.Schedule.Cron}
+				if t.Schedule.Timezone != "" {
+					entry["timezone"] = t.Schedule.Timezone
 				}
+				schedules = append(schedules, entry)
 			}
 		default:
 			// webhook, linear, jira, slack, gitlab, etc. -> repository_dispatch + workflow_dispatch
 			eventType := fmt.Sprintf("%s-%s", sanitizeEvent(t.Provider), sanitizeEvent(t.Event))
 			if wh, ok := stringFilter(t.Filter, "webhook"); ok && wh != "" {
-				eventType = fmt.Sprintf("webhook-%s", sanitizeEvent(wh))
+				used["webhook"] = true
+				eventType = "webhook-" + sanitizeEvent(wh)
 			}
 			dispatchTypes = appendUnique(dispatchTypes, eventType)
+			g.event = dispatchEvent(eventType)
 			res.Diagnostics = append(res.Diagnostics, Diagnostic{
 				Level:   "info",
 				Source:  a.Slug,
 				Message: fmt.Sprintf("external trigger %s/%s compiled to repository_dispatch (type %q) + workflow_dispatch; relay external webhooks to GitHub repository_dispatch", t.Provider, t.Event, eventType),
 			})
 		}
+
+		for _, key := range slices.Sorted(maps.Keys(t.Filter)) {
+			if !used[key] {
+				warn("trigger %s/%s: filter %q is not supported and is ignored, so the workflow fires more often than declared", t.Provider, t.Event, key)
+			}
+		}
+		guards = append(guards, g)
 	}
 
 	if len(prTypes) > 0 {
@@ -166,16 +186,89 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 	if len(dispatchTypes) > 0 {
 		res.On["repository_dispatch"] = map[string]any{"types": dispatchTypes}
 		res.On["workflow_dispatch"] = map[string]any{}
+		if len(guards) > 1 {
+			guards = append(guards, triggerGuard{event: "github.event_name == 'workflow_dispatch'"})
+		}
 	}
 	if len(res.On) == 0 {
 		res.On["workflow_dispatch"] = map[string]any{}
 	}
-	if res.IsPRTrigger && forkGuard {
-		ifClauses = append([]string{"github.event.pull_request.head.repo.full_name == github.repository"}, ifClauses...)
-	}
 
-	res.IfExpr = joinIf(ifClauses)
+	res.IfExpr = joinGuards(guards)
 	return res
+}
+
+// triggerGuard is the `if:` contribution of one trigger.
+type triggerGuard struct {
+	event string
+	conds []string
+}
+
+// addLabels requires one of labels: the label just added for "labeled" events,
+// otherwise any label already on the subject.
+func (g *triggerGuard) addLabels(labels []string, action, subject string) {
+	if len(labels) == 0 {
+		return
+	}
+	format := "contains(" + subject + ".labels.*.name, '%s')"
+	if action == "labeled" {
+		format = "github.event.label.name == '%s'"
+	}
+	g.conds = append(g.conds, anyOf(format, labels))
+}
+
+// joinGuards ORs triggers together, so one trigger's filter never blocks another.
+func joinGuards(guards []triggerGuard) string {
+	var clauses []string
+	filtered := false
+	for _, g := range guards {
+		filtered = filtered || len(g.conds) > 0
+		if len(guards) == 1 {
+			clauses = g.conds
+			break
+		}
+		clauses = append(clauses, "("+strings.Join(append([]string{g.event}, g.conds...), " && ")+")")
+	}
+	if !filtered {
+		return ""
+	}
+	op := " || "
+	if len(guards) == 1 {
+		op = " && "
+	}
+	return fmt.Sprintf("${{ %s }}", strings.Join(clauses, op))
+}
+
+func dispatchEvent(eventType string) string {
+	return "github.event_name == 'repository_dispatch' && github.event.action == '" + escapeSingleQuotes(eventType) + "'"
+}
+
+// anyOf renders format once per value, ORed together.
+func anyOf(format string, values []string) string {
+	parts := make([]string, 0, len(values))
+	for _, v := range values {
+		parts = append(parts, fmt.Sprintf(format, escapeSingleQuotes(v)))
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return "(" + strings.Join(parts, " || ") + ")"
+}
+
+// labelFilter reads `label: x`, `labels: [x]`, or `labels: {in: [x]}` and
+// returns the labels with the filter key they came from.
+func labelFilter(filter map[string]any) ([]string, string) {
+	for _, key := range []string{"label", "labels"} {
+		if v, ok := stringSliceFilter(filter, key); ok {
+			return v, key
+		}
+	}
+	if m, ok := filter["labels"].(map[string]any); ok && len(m) == 1 {
+		if v, ok := stringSliceFilter(m, "in"); ok {
+			return v, "labels"
+		}
+	}
+	return nil, ""
 }
 
 func stringFilter(m map[string]any, key string) (string, bool) {
@@ -234,11 +327,4 @@ func sanitizeEvent(s string) string {
 	s = strings.ReplaceAll(s, "_", "-")
 	s = strings.ReplaceAll(s, " ", "-")
 	return s
-}
-
-func joinIf(clauses []string) string {
-	if len(clauses) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("${{ %s }}", strings.Join(clauses, " && "))
 }

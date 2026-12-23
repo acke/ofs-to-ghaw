@@ -36,10 +36,11 @@ type Factory struct {
 
 // Repository identifies a code repository connected to the factory.
 type Repository struct {
-	Owner string `yaml:"owner,omitempty"`
-	Name  string `yaml:"name,omitempty"`
-	URL   string `yaml:"url,omitempty"`
-	Repo  string `yaml:"repo,omitempty"`
+	Owner     string `yaml:"owner,omitempty"`
+	Name      string `yaml:"name,omitempty"`
+	CodeForge string `yaml:"codeForge,omitempty"`
+	URL       string `yaml:"url,omitempty"`
+	Repo      string `yaml:"repo,omitempty"`
 }
 
 // Integration represents an external integration (slack, linear, jira, etc.).
@@ -83,14 +84,14 @@ type HarnessConfig struct {
 
 // WorkerDefaults defines factory-level execution defaults inherited by workers and automations.
 type WorkerDefaults struct {
-	Model          string                    `yaml:"model,omitempty"`
-	Harness        *HarnessConfig            `yaml:"harness,omitempty"`
-	Runner         string                    `yaml:"runner,omitempty"`
-	Secrets        []string                  `yaml:"secrets,omitempty"`
-	MCPServers     map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
-	NetworkPolicy  *NetworkPolicy            `yaml:"networkPolicy,omitempty"`
-	Hooks          []HookSource              `yaml:"hooks,omitempty"`
-	XGhAw          *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
+	Model         string                    `yaml:"model,omitempty"`
+	Harness       *HarnessConfig            `yaml:"harness,omitempty"`
+	Runner        string                    `yaml:"runner,omitempty"`
+	Secrets       []string                  `yaml:"secrets,omitempty"`
+	MCPServers    map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
+	NetworkPolicy *NetworkPolicy            `yaml:"networkPolicy,omitempty"`
+	Hooks         []HookSource              `yaml:"hooks,omitempty"`
+	XGhAw         *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
 }
 
 // ScorerDefaults defines factory-level execution defaults inherited by scorers.
@@ -160,7 +161,7 @@ type Worker struct {
 	Runner        string                    `yaml:"runner,omitempty"`
 	Secrets       []string                  `yaml:"secrets,omitempty"`
 	MCPServers    map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
-	RequiredRepos []string                  `yaml:"requiredRepos,omitempty"`
+	RequiredRepos []Repository              `yaml:"requiredRepos,omitempty"`
 	Hooks         []HookSource              `yaml:"hooks,omitempty"`
 	NetworkPolicy *NetworkPolicy            `yaml:"networkPolicy,omitempty"`
 	XGhAw         *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
@@ -181,7 +182,7 @@ type Automation struct {
 	Runner        string                    `yaml:"runner,omitempty"`
 	Secrets       []string                  `yaml:"secrets,omitempty"`
 	MCPServers    map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
-	RequiredRepos []string                  `yaml:"requiredRepos,omitempty"`
+	RequiredRepos []Repository              `yaml:"requiredRepos,omitempty"`
 	Triggers      []Trigger                 `yaml:"triggers,omitempty"`
 	XGhAw         *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
 }
@@ -207,11 +208,19 @@ type Runner struct {
 	Path          string         `yaml:"-"`
 	Extends       any            `yaml:"extends,omitempty"`
 	Description   string         `yaml:"description,omitempty"`
-	Platform      string         `yaml:"platform,omitempty"` // linux, macos, windows
+	Platform      Platform       `yaml:"platform,omitempty"`
 	SetupCommands []string       `yaml:"setupCommands,omitempty"`
-	InstanceShape string         `yaml:"instanceShape,omitempty"`
-	Capabilities  []string       `yaml:"capabilities,omitempty"`
+	InstanceShape map[string]any `yaml:"instanceShape,omitempty"`
+	Capabilities  map[string]any `yaml:"capabilities,omitempty"`
 	XGhAw         *GhAwExtension `yaml:"x-gh-aw,omitempty"`
+}
+
+// Platform selects the runner's OS, architecture, and OS-specific image or version.
+type Platform struct {
+	OS    string         `yaml:"os,omitempty"` // linux (default), macos, windows
+	Arch  string         `yaml:"arch,omitempty"`
+	Linux map[string]any `yaml:"linux,omitempty"`
+	Mac   map[string]any `yaml:"mac,omitempty"`
 }
 
 // Webhook represents webhooks/<name>.yaml (OFS §5.6).
@@ -281,6 +290,7 @@ type EffectiveConfig struct {
 	Model         string
 	Harness       *HarnessConfig
 	Secrets       []string
+	RequiredRepos []Repository
 	MCPServers    map[string]MCPServerEntry
 	NetworkPolicy *NetworkPolicy
 	Skills        []*Skill

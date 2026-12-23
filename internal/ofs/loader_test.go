@@ -204,3 +204,46 @@ enabled: false
 		t.Errorf("expected cyclic extends error, got %v", err)
 	}
 }
+
+func TestLoadSpecShapedRunnerAndRequiredRepos(t *testing.T) {
+	root := t.TempDir()
+	for rel, content := range map[string]string{
+		"factory.yaml":        "schemaVersion: \"0.2.0\"\nname: f\nrepositories: [{owner: a, name: b}]\n",
+		"workers/f/worker.md": "---\nworkerRole: foreman\nrunner: l\nrequiredRepos: [{owner: o, name: r, codeForge: github}]\n---\nhi\n",
+		"runners/l.yaml":      "instanceShape: {vcpus: 4, memoryGb: 8}\ncapabilities: {computerUse: true}\nplatform: {os: macos, arch: aarch64, mac: {version: \"15\"}}\n",
+	} {
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := ofs.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff := b.ResolveAutomation(&ofs.Automation{})
+	if eff.Runner.Platform.OS != "macos" || eff.Runner.Platform.Arch != "aarch64" {
+		t.Errorf("platform: got %+v", eff.Runner.Platform)
+	}
+	if want := (ofs.Repository{Owner: "o", Name: "r", CodeForge: "github"}); len(eff.RequiredRepos) != 1 || eff.RequiredRepos[0] != want {
+		t.Errorf("requiredRepos: got %+v", eff.RequiredRepos)
+	}
+}
+
+func TestAutomationExtensionDoesNotLeak(t *testing.T) {
+	b := &ofs.FactoryBundle{Factory: ofs.Factory{XGhAw: &ofs.GhAwExtension{
+		Permissions: map[string]string{"contents": "read"},
+		SafeOutputs: map[string]any{"noop": map[string]any{}},
+	}}}
+	b.ResolveAutomation(&ofs.Automation{XGhAw: &ofs.GhAwExtension{
+		Permissions: map[string]string{"id-token": "write"},
+		SafeOutputs: map[string]any{"merge-pull-request": map[string]any{}},
+	}})
+	other := b.ResolveAutomation(&ofs.Automation{}).XGhAw
+	if len(other.Permissions) != 1 || len(other.SafeOutputs) != 1 {
+		t.Errorf("one automation's x-gh-aw leaked into another: %+v", other)
+	}
+}

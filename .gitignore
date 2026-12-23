@@ -1,4 +1,4 @@
-ofs-to-ghaw
+/ofs-to-ghaw
 *.test
 coverage.out
 .DS_Store

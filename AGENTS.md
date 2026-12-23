@@ -21,7 +21,9 @@ Compiler from [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-fa
 - `workers/<name>/worker.md` + `workers/<name>/skills/<skill>/SKILL.md` (OFS §4 inheritance and skill shadowing over `skills/<skill>/SKILL.md`).
 - `automations/<name>/automation.md` (`enabled`, `worker`, `stage`, `model`, `harness`, `runner`, `secrets`, `mcpServers`, `triggers`, `x-gh-aw`).
 - `stages/<name>.md` + `factory.yaml` `blueprint` (stages, natural-language transitions, human gates).
-- `runners/<name>.yaml` (`platform` → `runs-on`, `setupCommands` → `steps`).
+- `runners/<name>.yaml` (`platform.os` → `runs-on`, `setupCommands` → `steps`; other runner fields warn).
+- Trigger `filter`: `repos` (all GitHub events), `label` / `labels` / `labels.in` (PR, issue, comment), `paths` (PR, push), `branches` (push, workflow run), `workflows` (workflow run), `webhook`. Any other filter warns. Filters apply per trigger: one trigger's filter never blocks another.
+- `networkPolicy.allowedHosts` → `network.allowed`, `deniedHosts` → `network.blocked`.
 - `webhooks/<name>.yaml` (validated; external triggers compile to `repository_dispatch` + `workflow_dispatch`).
 - `scorers/<slug>/scorer.md` (compiled when `--scorers` is set).
 - `x-gh-aw:` extension key (valid per OFS `^x-` patternProperties) for `gh-aw`-specific fields (`safe-outputs`, `environment`, `permissions`, `timeout-minutes`, `max-ai-credits`, `concurrency`, `imports`, `pre-steps`, `tools`, `engine`, `jobs`, `runs-on`, `fork-guard`, `protected-files`, `if`). `harness.auth` passes through to `engine.auth`.
