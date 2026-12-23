@@ -43,6 +43,35 @@ type GeneratedFile struct {
 type Result struct {
 	Files       []GeneratedFile
 	Diagnostics []Diagnostic
+	Skipped     []Skipped
+}
+
+// Skipped is an automation or scorer that was not generated, and why.
+type Skipped struct {
+	Source  string
+	Reason  string
+	RelPath string // where the file would have been written
+}
+
+// skipReason explains why an automation or scorer is not generated, or returns "" if it is.
+// Generation is opt-in through x-gh-aw.enabled.
+func skipReason(ext map[string]any, target string) (string, error) {
+	enabled := false
+	if v, ok := ext["enabled"]; ok {
+		if enabled, ok = v.(bool); !ok {
+			return "", fmt.Errorf("x-gh-aw.enabled must be true or false, got %v", v)
+		}
+	}
+	switch _, declared := ext["enabled"]; {
+	case enabled:
+		return "", nil
+	case target != "":
+		return "x-target: " + target, nil
+	case declared:
+		return "x-gh-aw.enabled is false", nil
+	default:
+		return "no target. Set x-gh-aw.enabled: true to generate it, or x-target to name what runs it", nil
+	}
 }
 
 // Compile translates a validated FactoryBundle into gh-aw `.github/workflows/*.md` files.
@@ -76,11 +105,15 @@ func Compile(b *ofs.FactoryBundle, opts Options) (*Result, error) {
 	for _, slug := range autoSlugs {
 		a := b.Automations[slug]
 		if a.Enabled != nil && !*a.Enabled {
-			res.Diagnostics = append(res.Diagnostics, Diagnostic{
-				Level:   "info",
-				Source:  slug,
-				Message: "automation has enabled: false; skipped",
-			})
+			res.Skipped = append(res.Skipped, Skipped{"automation " + slug, "enabled is false", opts.Prefix + slug + ".md"})
+			continue
+		}
+		reason, err := skipReason(b.ResolveAutomation(a).XGhAw, a.XTarget)
+		if err != nil {
+			return nil, fmt.Errorf("compile automation %s: %w", slug, err)
+		}
+		if reason != "" {
+			res.Skipped = append(res.Skipped, Skipped{"automation " + slug, reason, opts.Prefix + slug + ".md"})
 			continue
 		}
 		gf, wfName, diags, err := compileAutomation(b, a, opts)
@@ -101,6 +134,14 @@ func Compile(b *ofs.FactoryBundle, opts Options) (*Result, error) {
 		sort.Strings(scorerSlugs)
 		for _, slug := range scorerSlugs {
 			sc := b.Scorers[slug]
+			reason, err := skipReason(b.ResolveScorer(sc).XGhAw, sc.XTarget)
+			if err != nil {
+				return nil, fmt.Errorf("compile scorer %s: %w", slug, err)
+			}
+			if reason != "" {
+				res.Skipped = append(res.Skipped, Skipped{"scorer " + slug, reason, opts.Prefix + "scorer-" + slug + ".md"})
+				continue
+			}
 			gf, diags, err := compileScorer(b, sc, compiledWorkflowNames, opts)
 			if err != nil {
 				return nil, fmt.Errorf("compile scorer %s: %w", slug, err)
@@ -227,10 +268,10 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 }
 
 // applyExtension overlays x-gh-aw on the compiled frontmatter. CompileEngine has
-// already resolved engine; fork-guard and protected-files are compiler settings.
+// already resolved engine; enabled, fork-guard and protected-files are compiler settings.
 func applyExtension(fm, ext map[string]any) map[string]any {
 	ext = maps.Clone(ext)
-	for _, k := range []string{"engine", "fork-guard", "protected-files"} {
+	for _, k := range []string{"enabled", "engine", "fork-guard", "protected-files"} {
 		delete(ext, k)
 	}
 	return ofs.MergeGhAw(fm, ext)

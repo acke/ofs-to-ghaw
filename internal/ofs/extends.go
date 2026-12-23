@@ -360,6 +360,9 @@ func mergeAutomation(base, child *Automation) *Automation {
 	if len(child.RequiredRepos) > 0 {
 		out.RequiredRepos = union(out.RequiredRepos, child.RequiredRepos)
 	}
+	if child.XTarget != "" {
+		out.XTarget = child.XTarget
+	}
 	if len(child.Triggers) > 0 {
 		out.Triggers = child.Triggers
 	}

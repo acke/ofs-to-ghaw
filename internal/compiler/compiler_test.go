@@ -142,6 +142,7 @@ func TestHarnessAuthPreStepsAndThreatDetectionOverride(t *testing.T) {
 			SchemaVersion: "0.2.0",
 			Name:          "raik-test",
 			Repositories:  []ofs.Repository{{Owner: "acme", Name: "app"}},
+			XGhAw:         map[string]any{"enabled": true},
 			WorkerDefaults: &ofs.WorkerDefaults{
 				Harness: &ofs.HarnessConfig{
 					Type: "claude-code",
@@ -248,6 +249,7 @@ func TestHarnessAuthPreStepsAndThreatDetectionOverride(t *testing.T) {
 func TestExtensionPassthrough(t *testing.T) {
 	b := &ofs.FactoryBundle{
 		Factory: ofs.Factory{Name: "f", XGhAw: map[string]any{
+			"enabled":         true,
 			"some-future-key": "kept",
 			"steps":           []any{map[string]any{"run": "echo extra"}},
 			"on":              map[string]any{"reaction": "eyes"},
@@ -277,7 +279,7 @@ func TestExtensionPassthrough(t *testing.T) {
 			t.Errorf("workflow missing %q:\n%s", want, wf)
 		}
 	}
-	for _, reject := range []string{"fork-guard", "protected-files:"} {
+	for _, reject := range []string{"enabled:", "fork-guard", "protected-files:"} {
 		if strings.Contains(wf, reject) {
 			t.Errorf("compiler setting %q leaked into frontmatter", reject)
 		}
@@ -290,9 +292,9 @@ func TestExtensionPassthrough(t *testing.T) {
 }
 
 func TestInvalidCompilerSettingsFail(t *testing.T) {
-	for key, val := range map[string]any{"fork-guard": "false", "protected-files": "go.mod"} {
+	for key, val := range map[string]any{"enabled": "true", "fork-guard": "false", "protected-files": "go.mod"} {
 		b := &ofs.FactoryBundle{
-			Factory:     ofs.Factory{XGhAw: map[string]any{key: val}},
+			Factory:     ofs.Factory{XGhAw: ofs.MergeGhAw(map[string]any{"enabled": true}, map[string]any{key: val})},
 			Automations: map[string]*ofs.Automation{"a": {Slug: "a"}},
 		}
 		if _, err := compiler.Compile(b, compiler.Options{}); err == nil || !strings.Contains(err.Error(), key) {
@@ -305,6 +307,7 @@ func TestScorerAppliesExecutionSettings(t *testing.T) {
 	b := &ofs.FactoryBundle{
 		Factory: ofs.Factory{
 			Name:          "f",
+			XGhAw:         map[string]any{"enabled": true},
 			MCPServers:    map[string]ofs.MCPServerEntry{"factory": {URL: "https://factory.example.com"}},
 			NetworkPolicy: &ofs.NetworkPolicy{AllowedHosts: []string{"ok.example.com"}, DeniedHosts: []string{"bad.example.com"}},
 		},
@@ -334,7 +337,7 @@ func TestScorerAppliesExecutionSettings(t *testing.T) {
 func TestNonLinuxRunnerFails(t *testing.T) {
 	compile := func(platform string, ext map[string]any) error {
 		b := &ofs.FactoryBundle{
-			Factory:     ofs.Factory{Name: "f", WorkerDefaults: &ofs.WorkerDefaults{Runner: "r"}, XGhAw: ext},
+			Factory:     ofs.Factory{Name: "f", WorkerDefaults: &ofs.WorkerDefaults{Runner: "r"}, XGhAw: ofs.MergeGhAw(map[string]any{"enabled": true}, ext)},
 			Runners:     map[string]*ofs.Runner{"r": {Slug: "r", Platform: ofs.Platform{OS: platform}}},
 			Automations: map[string]*ofs.Automation{"a": {Slug: "a"}},
 		}
@@ -351,5 +354,45 @@ func TestNonLinuxRunnerFails(t *testing.T) {
 	}
 	if err := compile("macos", map[string]any{"runs-on": "ubuntu-latest"}); err != nil {
 		t.Errorf("runs-on override: %v", err)
+	}
+}
+
+func TestOnlyEnabledAutomationsAreGenerated(t *testing.T) {
+	on, off := map[string]any{"enabled": true}, map[string]any{"enabled": false}
+	disabled := false
+	for _, tt := range []struct {
+		name    string
+		factory map[string]any
+		auto    ofs.Automation
+		want    string // skip reason, "" when generated
+	}{
+		{"enabled on automation", nil, ofs.Automation{XGhAw: on}, ""},
+		{"enabled on factory", on, ofs.Automation{}, ""},
+		{"automation opts out", on, ofs.Automation{XGhAw: off}, "x-gh-aw.enabled is false"},
+		{"other keys do not opt in", map[string]any{"max-turns": 3}, ofs.Automation{}, "Set x-gh-aw.enabled: true"},
+		{"other target", nil, ofs.Automation{XTarget: "warp"}, "x-target: warp"},
+		{"opted out with target", on, ofs.Automation{XGhAw: off, XTarget: "warp"}, "x-target: warp"},
+		{"OFS enabled false", on, ofs.Automation{Enabled: &disabled}, "enabled is false"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.auto.Slug = "a"
+			res, err := compiler.Compile(&ofs.FactoryBundle{
+				Factory:     ofs.Factory{Name: "f", XGhAw: tt.factory},
+				Automations: map[string]*ofs.Automation{"a": &tt.auto},
+				Scorers:     map[string]*ofs.Scorer{"s": {Slug: "s", Name: "s", XTarget: "warp", XGhAw: off}},
+			}, compiler.Options{IncludeScorers: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.want == "" {
+				if len(res.Files) != 1 || len(res.Skipped) != 1 {
+					t.Fatalf("want automation generated and scorer skipped, got %d files, skipped %v", len(res.Files), res.Skipped)
+				}
+				return
+			}
+			if len(res.Files) != 0 || len(res.Skipped) != 2 || !strings.Contains(res.Skipped[0].Reason, tt.want) {
+				t.Errorf("want skip reason %q, got %d files, skipped %v", tt.want, len(res.Files), res.Skipped)
+			}
+		})
 	}
 }

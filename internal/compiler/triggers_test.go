@@ -87,7 +87,7 @@ func TestScheduleTimezone(t *testing.T) {
 
 func TestDeniedHostsAndUnmappedSettings(t *testing.T) {
 	b := &ofs.FactoryBundle{
-		Factory: ofs.Factory{Name: "f", NetworkPolicy: &ofs.NetworkPolicy{DeniedHosts: []string{"bad.example.com"}}},
+		Factory: ofs.Factory{Name: "f", XGhAw: map[string]any{"enabled": true}, NetworkPolicy: &ofs.NetworkPolicy{DeniedHosts: []string{"bad.example.com"}}},
 		Workers: map[string]*ofs.Worker{"f": {
 			WorkerRole:    "foreman",
 			Harness:       &ofs.HarnessConfig{Type: "claude-code", ReasoningLevel: "high"},

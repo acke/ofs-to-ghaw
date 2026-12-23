@@ -58,6 +58,7 @@ blueprint:
       to: end
 
 x-gh-aw:
+  enabled: true
   max-ai-credits: 250
   fork-guard: true
   protected-files:
