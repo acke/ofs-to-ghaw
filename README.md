@@ -45,7 +45,7 @@ ofs-to-ghaw compile --out .github/workflows --scorers --gh-aw-compile ./examples
 | `workerRole` (`review`, `triage`, `implement`, `foreman`, ...) | Least-privilege `safe-outputs:` defaults (`protected-files: request-review`) |
 | `skills/` + `workers/<name>/skills/` | Bundled into prompt with OFS §4 precedence (worker overrides factory) |
 | `factory.yaml` `blueprint` + `stages/<name>.md` | Structured stage, transition, and human-gate instructions in workflow body |
-| `runners/<name>.yaml` (`platform.os`, `setupCommands`) | `runs-on:` (`ubuntu-latest`/`macos-latest`/`windows-latest`) + `steps:` |
+| `runners/<name>.yaml` (`setupCommands`) | `steps:` |
 | `networkPolicy.allowedHosts` + remote `mcpServers` | `network: { allowed: [defaults, ...] }` |
 | `networkPolicy.deniedHosts` | `network: { blocked: [...] }` |
 | `mcpServers` (HTTP/HTTPS & stdio) | `mcp-servers:` |
@@ -59,6 +59,7 @@ Features with no direct `gh-aw` equivalent are never silently ignored — the co
 - Trigger filters other than `repos`, `label`/`labels`, `paths`, `branches`, `workflows` and `webhook` on the events that support them → warning, because the workflow then fires more often than declared.
 - `harness.auth` with a secret for an engine and model whose key variable is unknown → warning, not applied.
 - `harness.reasoningLevel`, `secrets`, `requiredRepos`, runner `platform.arch`, `platform.linux`, `platform.mac`, `instanceShape` and `capabilities` → warning, not applied.
+- `platform.os: macos` or `windows` → error, because `gh-aw` only runs on Linux. `x-gh-aw.runs-on` overrides it.
 - `hooks` → informs that `gh-aw` enforces write boundaries via `safe-outputs` and `protected-files`.
 - External triggers (`webhook`, `linear`, `jira`, `slack`) → compiled to `repository_dispatch` + `workflow_dispatch` with setup guidance.
 

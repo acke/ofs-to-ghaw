@@ -188,23 +188,6 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 		"job-discriminator": "${{ github.run_id }}",
 	}
 
-	// Runner platform -> runs-on, setupCommands -> steps
-	if runsOn := resolveRunsOn(eff); runsOn != "" && runsOn != "ubuntu-latest" {
-		fm["runs-on"] = runsOn
-	}
-	if eff.Runner != nil && len(eff.Runner.SetupCommands) > 0 {
-		steps := make([]any, 0, len(eff.Runner.SetupCommands))
-		for idx, cmd := range eff.Runner.SetupCommands {
-			steps = append(steps, map[string]any{
-				"name": fmt.Sprintf("Runner setup (%d)", idx+1),
-				"run":  cmd,
-			})
-		}
-		fm["steps"] = steps
-	}
-
-	fm["engine"] = eng.Engine
-
 	// Tools
 	tools := map[string]any{
 		"github": map[string]any{
@@ -217,15 +200,9 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 	}
 	fm["tools"] = tools
 
-	// MCP servers + collect remote hosts for network egress allowlist.
-	mcpBlock, mcpHosts := compileMCPServers(eff.MCPServers)
-	if len(mcpBlock) > 0 {
-		fm["mcp-servers"] = mcpBlock
+	if err := applyExecution(fm, eff, eng); err != nil {
+		return GeneratedFile{}, "", nil, err
 	}
-
-	// Network policy
-	fm["network"] = compileNetwork(eff.NetworkPolicy, append(eng.ExtraHosts, mcpHosts...))
-
 	fm["safe-outputs"] = safeOut
 
 	fm = applyExtension(fm, eff.XGhAw)
@@ -313,13 +290,11 @@ func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string,
 			"pull-requests": "read",
 		},
 		"timeout-minutes": 15,
-		"engine":          eng.Engine,
 		"tools": map[string]any{
 			"github": map[string]any{
 				"toolsets": []string{"context", "repos", "pull_requests", "actions"},
 			},
 		},
-		"network": "defaults",
 		"safe-outputs": map[string]any{
 			"create-issue":            false,
 			"report-failure-as-issue": false,
@@ -332,6 +307,9 @@ func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string,
 		},
 	}
 
+	if err := applyExecution(fm, eff, eng); err != nil {
+		return GeneratedFile{}, nil, err
+	}
 	fm = applyExtension(fm, eff.XGhAw)
 
 	var body strings.Builder
@@ -364,18 +342,34 @@ func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string,
 	}, diags, nil
 }
 
-func resolveRunsOn(eff *ofs.EffectiveConfig) string {
-	if eff.Runner == nil {
-		return ""
+// applyExecution writes the settings automations and scorers share: engine, runner,
+// MCP servers, and network.
+func applyExecution(fm map[string]any, eff *ofs.EffectiveConfig, eng EngineResult) error {
+	fm["engine"] = eng.Engine
+
+	if r := eff.Runner; r != nil {
+		platform := strings.ToLower(strings.TrimSpace(r.Platform.OS))
+		if _, overridden := eff.XGhAw["runs-on"]; !overridden && platform != "" && platform != "linux" {
+			return fmt.Errorf("runner %s: gh-aw only runs on Linux, got platform.os %q; use a Linux runner or set x-gh-aw.runs-on", r.Slug, r.Platform.OS)
+		}
+		steps := make([]any, 0, len(r.SetupCommands))
+		for idx, cmd := range r.SetupCommands {
+			steps = append(steps, map[string]any{
+				"name": fmt.Sprintf("Runner setup (%d)", idx+1),
+				"run":  cmd,
+			})
+		}
+		if len(steps) > 0 {
+			fm["steps"] = steps
+		}
 	}
-	switch strings.ToLower(strings.TrimSpace(eff.Runner.Platform.OS)) {
-	case "macos":
-		return "macos-latest"
-	case "windows":
-		return "windows-latest"
-	default:
-		return "ubuntu-latest"
+
+	servers, hosts := compileMCPServers(eff.MCPServers)
+	if len(servers) > 0 {
+		fm["mcp-servers"] = servers
 	}
+	fm["network"] = compileNetwork(eff.NetworkPolicy, append(eng.ExtraHosts, hosts...))
+	return nil
 }
 
 func defaultToolsets(isPR bool) []string {

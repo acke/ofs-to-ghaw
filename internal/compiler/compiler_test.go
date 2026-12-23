@@ -300,3 +300,56 @@ func TestInvalidCompilerSettingsFail(t *testing.T) {
 		}
 	}
 }
+
+func TestScorerAppliesExecutionSettings(t *testing.T) {
+	b := &ofs.FactoryBundle{
+		Factory: ofs.Factory{
+			Name:          "f",
+			MCPServers:    map[string]ofs.MCPServerEntry{"factory": {URL: "https://factory.example.com"}},
+			NetworkPolicy: &ofs.NetworkPolicy{AllowedHosts: []string{"ok.example.com"}, DeniedHosts: []string{"bad.example.com"}},
+		},
+		Runners: map[string]*ofs.Runner{"l": {
+			Slug: "l", SetupCommands: []string{"echo setup"}, XGhAw: map[string]any{"runs-on": "ubuntu-24.04-arm"},
+		}},
+		Scorers: map[string]*ofs.Scorer{"s": {
+			Slug: "s", Name: "s", Runner: "l",
+			MCPServers: map[string]ofs.MCPServerEntry{"own": {URL: "https://own.example.com"}},
+		}},
+	}
+	res, err := compiler.Compile(b, compiler.Options{IncludeScorers: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := res.Files[0].Content
+	for _, want := range []string{"url: https://own.example.com", "- own.example.com", "- ok.example.com", "- bad.example.com", "echo setup", "runs-on: ubuntu-24.04-arm"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("scorer missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "factory.example.com") {
+		t.Errorf("scorer kept an inherited MCP server it replaced:\n%s", got)
+	}
+}
+
+func TestNonLinuxRunnerFails(t *testing.T) {
+	compile := func(platform string, ext map[string]any) error {
+		b := &ofs.FactoryBundle{
+			Factory:     ofs.Factory{Name: "f", WorkerDefaults: &ofs.WorkerDefaults{Runner: "r"}, XGhAw: ext},
+			Runners:     map[string]*ofs.Runner{"r": {Slug: "r", Platform: ofs.Platform{OS: platform}}},
+			Automations: map[string]*ofs.Automation{"a": {Slug: "a"}},
+		}
+		_, err := compiler.Compile(b, compiler.Options{})
+		return err
+	}
+	for _, platform := range []string{"macos", "windows"} {
+		if err := compile(platform, nil); err == nil || !strings.Contains(err.Error(), platform) {
+			t.Errorf("%s: want error naming the platform, got %v", platform, err)
+		}
+	}
+	if err := compile("linux", nil); err != nil {
+		t.Errorf("linux: %v", err)
+	}
+	if err := compile("macos", map[string]any{"runs-on": "ubuntu-latest"}); err != nil {
+		t.Errorf("runs-on override: %v", err)
+	}
+}
