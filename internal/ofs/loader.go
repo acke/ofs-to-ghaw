@@ -3,6 +3,7 @@ package ofs
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -376,7 +377,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 	}
 
 	// 1. Factory top-level defaults
-	eff.Secrets = unionStrings(eff.Secrets, b.Factory.Secrets)
+	eff.Secrets = union(eff.Secrets, b.Factory.Secrets)
 	mergeMCP(eff.MCPServers, b.Factory.MCPServers)
 	if b.Factory.NetworkPolicy != nil {
 		eff.NetworkPolicy = b.Factory.NetworkPolicy
@@ -397,7 +398,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 		if wd.Runner != "" {
 			runnerName = wd.Runner
 		}
-		eff.Secrets = unionStrings(eff.Secrets, wd.Secrets)
+		eff.Secrets = union(eff.Secrets, wd.Secrets)
 		mergeMCP(eff.MCPServers, wd.MCPServers)
 		if wd.NetworkPolicy != nil {
 			eff.NetworkPolicy = wd.NetworkPolicy
@@ -422,7 +423,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 		if w.Runner != "" {
 			runnerName = w.Runner
 		}
-		eff.Secrets = unionStrings(eff.Secrets, w.Secrets)
+		eff.Secrets = union(eff.Secrets, w.Secrets)
 		mergeMCP(eff.MCPServers, w.MCPServers)
 		if w.NetworkPolicy != nil {
 			eff.NetworkPolicy = w.NetworkPolicy
@@ -438,9 +439,13 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 	if a.Runner != "" {
 		runnerName = a.Runner
 	}
-	eff.Secrets = unionStrings(eff.Secrets, a.Secrets)
+	eff.Secrets = union(eff.Secrets, a.Secrets)
 	mergeMCP(eff.MCPServers, a.MCPServers)
 	eff.XGhAw = mergeGhAw(eff.XGhAw, a.XGhAw)
+	if w != nil {
+		eff.RequiredRepos = union(eff.RequiredRepos, w.RequiredRepos)
+	}
+	eff.RequiredRepos = union(eff.RequiredRepos, a.RequiredRepos)
 
 	if runnerName != "" {
 		eff.Runner = b.Runners[runnerName]
@@ -476,7 +481,7 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 	eff := &EffectiveConfig{
 		MCPServers: make(map[string]MCPServerEntry),
 	}
-	eff.Secrets = unionStrings(eff.Secrets, b.Factory.Secrets)
+	eff.Secrets = union(eff.Secrets, b.Factory.Secrets)
 	mergeMCP(eff.MCPServers, b.Factory.MCPServers)
 	if b.Factory.NetworkPolicy != nil {
 		eff.NetworkPolicy = b.Factory.NetworkPolicy
@@ -492,7 +497,7 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 		if sd.Runner != "" {
 			runnerName = sd.Runner
 		}
-		eff.Secrets = unionStrings(eff.Secrets, sd.Secrets)
+		eff.Secrets = union(eff.Secrets, sd.Secrets)
 		mergeMCP(eff.MCPServers, sd.MCPServers)
 		eff.XGhAw = mergeGhAw(eff.XGhAw, sd.XGhAw)
 	}
@@ -503,7 +508,7 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 	if s.Runner != "" {
 		runnerName = s.Runner
 	}
-	eff.Secrets = unionStrings(eff.Secrets, s.Secrets)
+	eff.Secrets = union(eff.Secrets, s.Secrets)
 	mergeMCP(eff.MCPServers, s.MCPServers)
 	eff.XGhAw = mergeGhAw(eff.XGhAw, s.XGhAw)
 
@@ -513,19 +518,17 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 	return eff
 }
 
-func unionStrings(base, extra []string) []string {
-	seen := make(map[string]bool, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
-	for _, s := range base {
-		if s != "" && !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	for _, s := range extra {
-		if s != "" && !seen[s] {
-			seen[s] = true
-			out = append(out, s)
+// union returns the distinct non-zero values of base followed by extra.
+func union[T comparable](base, extra []T) []T {
+	var zero T
+	seen := make(map[T]bool, len(base)+len(extra))
+	out := make([]T, 0, len(base)+len(extra))
+	for _, list := range [][]T{base, extra} {
+		for _, v := range list {
+			if v != zero && !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
 		}
 	}
 	return out
@@ -579,6 +582,7 @@ func mergeGhAw(base, over *GhAwExtension) *GhAwExtension {
 		out.Environment = over.Environment
 	}
 	if len(over.Permissions) > 0 {
+		out.Permissions = maps.Clone(out.Permissions)
 		if out.Permissions == nil {
 			out.Permissions = make(map[string]string)
 		}
@@ -602,6 +606,7 @@ func mergeGhAw(base, over *GhAwExtension) *GhAwExtension {
 		out.PreSteps = append(append([]map[string]any{}, out.PreSteps...), over.PreSteps...)
 	}
 	if len(over.SafeOutputs) > 0 {
+		out.SafeOutputs = maps.Clone(out.SafeOutputs)
 		if out.SafeOutputs == nil {
 			out.SafeOutputs = make(map[string]any)
 		}
@@ -610,6 +615,7 @@ func mergeGhAw(base, over *GhAwExtension) *GhAwExtension {
 		}
 	}
 	if len(over.Tools) > 0 {
+		out.Tools = maps.Clone(out.Tools)
 		if out.Tools == nil {
 			out.Tools = make(map[string]any)
 		}
@@ -621,6 +627,7 @@ func mergeGhAw(base, over *GhAwExtension) *GhAwExtension {
 		out.Engine = over.Engine
 	}
 	if len(over.Jobs) > 0 {
+		out.Jobs = maps.Clone(out.Jobs)
 		if out.Jobs == nil {
 			out.Jobs = make(map[string]any)
 		}
@@ -635,7 +642,7 @@ func mergeGhAw(base, over *GhAwExtension) *GhAwExtension {
 		out.ForkGuard = over.ForkGuard
 	}
 	if len(over.ProtectedFiles) > 0 {
-		out.ProtectedFiles = unionStrings(out.ProtectedFiles, over.ProtectedFiles)
+		out.ProtectedFiles = union(out.ProtectedFiles, over.ProtectedFiles)
 	}
 	if over.If != "" {
 		out.If = over.If

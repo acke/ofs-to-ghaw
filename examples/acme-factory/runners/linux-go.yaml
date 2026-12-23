@@ -1,4 +1,7 @@
 description: Standard Linux runner for Go services.
-platform: linux
+platform:
+  os: linux
+  linux:
+    dockerImage: golang:1.24
 setupCommands:
   - go version

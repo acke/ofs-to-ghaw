@@ -141,6 +141,8 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 	eng := CompileEngine(a.Slug, eff, opts.DefaultEngine)
 	diags = append(diags, eng.Diagnostics...)
 
+	diags = append(diags, unmappedSettings(a.Slug, eff)...)
+
 	safeOut := CompileSafeOutputs(eff, trig.IsPRTrigger, eng.NeedsThreatE)
 
 	title := a.DisplayName
@@ -253,9 +255,7 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 	}
 
 	// Network policy
-	netBlock, netDiags := compileNetwork(a.Slug, eff.NetworkPolicy, append(eng.ExtraHosts, mcpHosts...))
-	diags = append(diags, netDiags...)
-	fm["network"] = netBlock
+	fm["network"] = compileNetwork(eff.NetworkPolicy, append(eng.ExtraHosts, mcpHosts...))
 
 	fm["safe-outputs"] = safeOut
 
@@ -282,6 +282,8 @@ func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string,
 
 	eng := CompileEngine(sc.Slug, eff, opts.DefaultEngine)
 	diags = append(diags, eng.Diagnostics...)
+
+	diags = append(diags, unmappedSettings(sc.Slug, eff)...)
 
 	onBlock := map[string]any{
 		"workflow_dispatch": map[string]any{},
@@ -364,7 +366,7 @@ func resolveRunsOn(eff *ofs.EffectiveConfig) string {
 	if eff.Runner == nil {
 		return ""
 	}
-	switch strings.ToLower(strings.TrimSpace(eff.Runner.Platform)) {
+	switch strings.ToLower(strings.TrimSpace(eff.Runner.Platform.OS)) {
 	case "macos":
 		return "macos-latest"
 	case "windows":
@@ -414,28 +416,69 @@ func compileMCPServers(servers map[string]ofs.MCPServerEntry) (map[string]any, [
 	return out, hosts
 }
 
-func compileNetwork(source string, np *ofs.NetworkPolicy, extraHosts []string) (any, []Diagnostic) {
-	var diags []Diagnostic
+func compileNetwork(np *ofs.NetworkPolicy, extraHosts []string) any {
 	allowed := []string{"defaults"}
+	var blocked []string
 	if np != nil {
 		for _, h := range np.AllowedHosts {
 			allowed = appendUnique(allowed, h)
 		}
-		if len(np.DeniedHosts) > 0 {
-			diags = append(diags, Diagnostic{
-				Level:   "warning",
-				Source:  source,
-				Message: fmt.Sprintf("OFS networkPolicy.deniedHosts (%s) has no direct gh-aw deny list; gh-aw uses default-deny with an explicit allowlist", strings.Join(np.DeniedHosts, ", ")),
-			})
-		}
+		blocked = np.DeniedHosts
 	}
 	for _, h := range extraHosts {
 		allowed = appendUnique(allowed, h)
 	}
-	if len(allowed) == 1 {
-		return "defaults", diags
+	if len(allowed) == 1 && len(blocked) == 0 {
+		return "defaults"
 	}
-	return map[string]any{"allowed": allowed}, diags
+	out := map[string]any{"allowed": allowed}
+	if len(blocked) > 0 {
+		out["blocked"] = blocked
+	}
+	return out
+}
+
+// unmappedSettings warns about resolved OFS settings that the generated workflow does not apply.
+func unmappedSettings(source string, eff *ofs.EffectiveConfig) []Diagnostic {
+	var diags []Diagnostic
+	warn := func(format string, args ...any) {
+		diags = append(diags, Diagnostic{Level: "warning", Source: source, Message: fmt.Sprintf(format, args...)})
+	}
+	if eff.Harness != nil && eff.Harness.ReasoningLevel != "" {
+		warn("harness.reasoningLevel %q is not applied", eff.Harness.ReasoningLevel)
+	}
+	if len(eff.Secrets) > 0 {
+		warn("secrets (%s) are not exposed to the agent; gh-aw wires engine credentials itself, reference others explicitly", strings.Join(eff.Secrets, ", "))
+	}
+	if len(eff.RequiredRepos) > 0 {
+		names := make([]string, 0, len(eff.RequiredRepos))
+		for _, r := range eff.RequiredRepos {
+			names = append(names, r.Owner+"/"+r.Name)
+		}
+		warn("requiredRepos (%s) are not checked out", strings.Join(names, ", "))
+	}
+	if r := eff.Runner; r != nil {
+		var ignored []string
+		if r.Platform.Arch != "" {
+			ignored = append(ignored, "platform.arch")
+		}
+		if len(r.Platform.Linux) > 0 {
+			ignored = append(ignored, "platform.linux")
+		}
+		if len(r.Platform.Mac) > 0 {
+			ignored = append(ignored, "platform.mac")
+		}
+		if len(r.InstanceShape) > 0 {
+			ignored = append(ignored, "instanceShape")
+		}
+		if len(r.Capabilities) > 0 {
+			ignored = append(ignored, "capabilities")
+		}
+		if len(ignored) > 0 {
+			warn("runner %s: %s not applied; set x-gh-aw.runs-on to pick a specific GitHub runner", r.Slug, strings.Join(ignored, ", "))
+		}
+	}
+	return diags
 }
 
 func renderAutomationBody(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.EffectiveConfig, title string, isPR bool) string {
