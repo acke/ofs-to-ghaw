@@ -26,7 +26,10 @@ Compiler from [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-fa
 - `networkPolicy.allowedHosts` → `network.allowed`, `deniedHosts` → `network.blocked`.
 - `webhooks/<name>.yaml` (validated; external triggers compile to `repository_dispatch` + `workflow_dispatch`).
 - `scorers/<slug>/scorer.md` (compiled when `--scorers` is set).
-- `x-gh-aw:` extension key (valid per OFS `^x-` patternProperties) for `gh-aw`-specific fields (`safe-outputs`, `environment`, `permissions`, `timeout-minutes`, `max-ai-credits`, `concurrency`, `imports`, `pre-steps`, `tools`, `engine`, `jobs`, `runs-on`, `fork-guard`, `protected-files`, `if`). `harness.auth` passes through to `engine.auth`.
+- `x-gh-aw:` extension key (valid per OFS `^x-` patternProperties): takes any `gh-aw` frontmatter key and passes it through unchecked; `gh aw compile` validates it. `fork-guard` (bool) and `protected-files` (list) configure this compiler and are not emitted.
+  - Read from `factory.yaml`, `workerDefaults` / `scorerDefaults`, worker, automation or scorer, and an automation's runner. Later layers win, and the result is merged over the compiled frontmatter. Scorers inherit the factory-level block. It is not read inside `harness` or `triggers`.
+  - Maps merge one level deep. `imports`, `pre-steps`, `steps`, `pre-agent-steps`, `post-steps` and `protected-files` append. `engine`, `environment`, `concurrency` and all other values replace, so `network.allowed` replaces the compiled host list and `if` replaces the compiled filters and fork guard. An `engine` without `id` merges over the compiled engine.
+  - `harness.auth` passes through to `engine.auth`.
 
 ### File Layout
 - `cmd/ofs-to-ghaw/main.go` — CLI entry point.

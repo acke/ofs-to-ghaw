@@ -1,6 +1,10 @@
 package compiler
 
-import "github.com/acke/ofs-to-ghaw/internal/ofs"
+import (
+	"maps"
+
+	"github.com/acke/ofs-to-ghaw/internal/ofs"
+)
 
 // CompileSafeOutputs produces least-privilege gh-aw `safe-outputs:` defaults
 // based on OFS workerRole, then merges any explicit `x-gh-aw.safe-outputs`.
@@ -30,7 +34,8 @@ func CompileSafeOutputs(eff *ofs.EffectiveConfig, isPR bool, needsThreatEngine b
 	}
 
 	// Only add role defaults if the user did not declare explicit write safe-outputs.
-	hasExplicitWrite := eff.XGhAw != nil && hasExplicitWriteOutput(eff.XGhAw.SafeOutputs)
+	explicit, _ := eff.XGhAw["safe-outputs"].(map[string]any)
+	hasExplicitWrite := hasExplicitWriteOutput(explicit)
 	if !hasExplicitWrite {
 		switch role {
 		case "review":
@@ -60,12 +65,7 @@ func CompileSafeOutputs(eff *ofs.EffectiveConfig, isPR bool, needsThreatEngine b
 		}
 	}
 
-	if eff.XGhAw != nil {
-		for k, v := range eff.XGhAw.SafeOutputs {
-			so[k] = v
-		}
-	}
-
+	maps.Copy(so, explicit)
 	return so
 }
 

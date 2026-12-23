@@ -197,7 +197,7 @@ func mergeFactory(base, child Factory) Factory {
 	if child.Blueprint != nil {
 		out.Blueprint = child.Blueprint
 	}
-	out.XGhAw = mergeGhAw(base.XGhAw, child.XGhAw)
+	out.XGhAw = MergeGhAw(base.XGhAw, child.XGhAw)
 	return out
 }
 
@@ -250,7 +250,7 @@ func mergeWorkerDefaults(base, child *WorkerDefaults) *WorkerDefaults {
 	if len(child.Hooks) > 0 {
 		out.Hooks = append(append([]HookSource{}, out.Hooks...), child.Hooks...)
 	}
-	out.XGhAw = mergeGhAw(out.XGhAw, child.XGhAw)
+	out.XGhAw = MergeGhAw(out.XGhAw, child.XGhAw)
 	return out
 }
 
@@ -283,7 +283,7 @@ func mergeScorerDefaults(base, child *ScorerDefaults) *ScorerDefaults {
 		}
 		mergeMCP(out.MCPServers, child.MCPServers)
 	}
-	out.XGhAw = mergeGhAw(out.XGhAw, child.XGhAw)
+	out.XGhAw = MergeGhAw(out.XGhAw, child.XGhAw)
 	return out
 }
 
@@ -331,7 +331,7 @@ func mergeWorker(base, child *Worker) *Worker {
 		out.Hooks = append(append([]HookSource{}, out.Hooks...), child.Hooks...)
 	}
 	out.NetworkPolicy = mergeNetworkPolicy(out.NetworkPolicy, child.NetworkPolicy)
-	out.XGhAw = mergeGhAw(out.XGhAw, child.XGhAw)
+	out.XGhAw = MergeGhAw(out.XGhAw, child.XGhAw)
 	for k, v := range child.Skills {
 		out.Skills[k] = v
 	}
@@ -387,7 +387,7 @@ func mergeAutomation(base, child *Automation) *Automation {
 	if len(child.Triggers) > 0 {
 		out.Triggers = child.Triggers
 	}
-	out.XGhAw = mergeGhAw(out.XGhAw, child.XGhAw)
+	out.XGhAw = MergeGhAw(out.XGhAw, child.XGhAw)
 	if child.Body != "" {
 		out.Body = child.Body
 	}

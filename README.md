@@ -49,7 +49,7 @@ ofs-to-ghaw compile --out .github/workflows --scorers --gh-aw-compile ./examples
 | `networkPolicy.deniedHosts` | `network: { blocked: [...] }` |
 | `mcpServers` (HTTP/HTTPS & stdio) | `mcp-servers:` |
 | `scorers/<slug>/scorer.md` (`--scorers`) | `.github/workflows/<prefix>scorer-<slug>.md` (`on: workflow_run` + `workflow_dispatch`) |
-| `x-gh-aw:` (valid OFS `^x-` extension) | Pass-through for `safe-outputs`, `environment`, `engine.auth`, `max-ai-credits`, `jobs`, `fork-guard` |
+| `x-gh-aw:` (valid OFS `^x-` extension) | Any `gh-aw` frontmatter key, merged over the compiled output. Compiler-only keys: `fork-guard`, `protected-files` |
 
 ## Lossy / Non-Native Features
 

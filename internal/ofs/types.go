@@ -31,7 +31,7 @@ type Factory struct {
 	AgentDefaults  *WorkerDefaults           `yaml:"agentDefaults,omitempty"`
 	ScorerDefaults *ScorerDefaults           `yaml:"scorerDefaults,omitempty"`
 	Blueprint      *Blueprint                `yaml:"blueprint,omitempty"`
-	XGhAw          *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
+	XGhAw          map[string]any            `yaml:"x-gh-aw,omitempty"`
 }
 
 // Repository identifies a code repository connected to the factory.
@@ -79,7 +79,6 @@ type HarnessConfig struct {
 	Model          string         `yaml:"model,omitempty"`
 	ReasoningLevel string         `yaml:"reasoningLevel,omitempty"`
 	Auth           map[string]any `yaml:"auth,omitempty"`
-	XGhAw          *GhAwExtension `yaml:"x-gh-aw,omitempty"`
 }
 
 // WorkerDefaults defines factory-level execution defaults inherited by workers and automations.
@@ -91,7 +90,7 @@ type WorkerDefaults struct {
 	MCPServers    map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
 	NetworkPolicy *NetworkPolicy            `yaml:"networkPolicy,omitempty"`
 	Hooks         []HookSource              `yaml:"hooks,omitempty"`
-	XGhAw         *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
+	XGhAw         map[string]any            `yaml:"x-gh-aw,omitempty"`
 }
 
 // ScorerDefaults defines factory-level execution defaults inherited by scorers.
@@ -101,7 +100,7 @@ type ScorerDefaults struct {
 	Runner     string                    `yaml:"runner,omitempty"`
 	Secrets    []string                  `yaml:"secrets,omitempty"`
 	MCPServers map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
-	XGhAw      *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
+	XGhAw      map[string]any            `yaml:"x-gh-aw,omitempty"`
 }
 
 // Blueprint defines a multi-stage workflow graph in factory.yaml (OFS §5.3).
@@ -164,7 +163,7 @@ type Worker struct {
 	RequiredRepos []Repository              `yaml:"requiredRepos,omitempty"`
 	Hooks         []HookSource              `yaml:"hooks,omitempty"`
 	NetworkPolicy *NetworkPolicy            `yaml:"networkPolicy,omitempty"`
-	XGhAw         *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
+	XGhAw         map[string]any            `yaml:"x-gh-aw,omitempty"`
 }
 
 // Automation represents automations/<name>/automation.md (OFS §5.4).
@@ -184,7 +183,7 @@ type Automation struct {
 	MCPServers    map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
 	RequiredRepos []Repository              `yaml:"requiredRepos,omitempty"`
 	Triggers      []Trigger                 `yaml:"triggers,omitempty"`
-	XGhAw         *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
+	XGhAw         map[string]any            `yaml:"x-gh-aw,omitempty"`
 }
 
 // Trigger represents one event/schedule/webhook trigger on an automation.
@@ -193,7 +192,6 @@ type Trigger struct {
 	Event    string          `yaml:"event"`
 	Filter   map[string]any  `yaml:"filter,omitempty"`
 	Schedule *InlineSchedule `yaml:"schedule,omitempty"`
-	XGhAw    *GhAwExtension  `yaml:"x-gh-aw,omitempty"`
 }
 
 // InlineSchedule defines a cron schedule for provider=schedule, event=cron_fired.
@@ -212,7 +210,7 @@ type Runner struct {
 	SetupCommands []string       `yaml:"setupCommands,omitempty"`
 	InstanceShape map[string]any `yaml:"instanceShape,omitempty"`
 	Capabilities  map[string]any `yaml:"capabilities,omitempty"`
-	XGhAw         *GhAwExtension `yaml:"x-gh-aw,omitempty"`
+	XGhAw         map[string]any `yaml:"x-gh-aw,omitempty"`
 }
 
 // Platform selects the runner's OS, architecture, and OS-specific image or version.
@@ -253,7 +251,7 @@ type Scorer struct {
 	Runner       string                    `yaml:"runner,omitempty"`
 	Secrets      []string                  `yaml:"secrets,omitempty"`
 	MCPServers   map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
-	XGhAw        *GhAwExtension            `yaml:"x-gh-aw,omitempty"`
+	XGhAw        map[string]any            `yaml:"x-gh-aw,omitempty"`
 }
 
 // Skill represents an Agent Skill (SKILL.md).
@@ -262,25 +260,6 @@ type Skill struct {
 	Description string `yaml:"description,omitempty"`
 	Path        string `yaml:"-"`
 	Body        string `yaml:"-"`
-}
-
-// GhAwExtension holds optional gh-aw-specific extensions under the OFS-valid `x-gh-aw:` key.
-type GhAwExtension struct {
-	Environment    map[string]any    `yaml:"environment,omitempty"`
-	Permissions    map[string]string `yaml:"permissions,omitempty"`
-	TimeoutMinutes *int              `yaml:"timeout-minutes,omitempty"`
-	MaxAICredits   *int              `yaml:"max-ai-credits,omitempty"`
-	Concurrency    map[string]any    `yaml:"concurrency,omitempty"`
-	Imports        []any             `yaml:"imports,omitempty"`
-	PreSteps       []map[string]any  `yaml:"pre-steps,omitempty"`
-	SafeOutputs    map[string]any    `yaml:"safe-outputs,omitempty"`
-	Tools          map[string]any    `yaml:"tools,omitempty"`
-	Engine         map[string]any    `yaml:"engine,omitempty"`
-	Jobs           map[string]any    `yaml:"jobs,omitempty"`
-	RunsOn         string            `yaml:"runs-on,omitempty"`
-	ForkGuard      *bool             `yaml:"fork-guard,omitempty"`
-	ProtectedFiles []string          `yaml:"protected-files,omitempty"`
-	If             string            `yaml:"if,omitempty"`
 }
 
 // EffectiveConfig holds the §4-resolved execution settings for an automation or scorer.
@@ -294,5 +273,5 @@ type EffectiveConfig struct {
 	MCPServers    map[string]MCPServerEntry
 	NetworkPolicy *NetworkPolicy
 	Skills        []*Skill
-	XGhAw         *GhAwExtension
+	XGhAw         map[string]any
 }

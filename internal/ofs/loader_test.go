@@ -3,6 +3,7 @@ package ofs_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -234,16 +235,27 @@ func TestLoadSpecShapedRunnerAndRequiredRepos(t *testing.T) {
 }
 
 func TestAutomationExtensionDoesNotLeak(t *testing.T) {
-	b := &ofs.FactoryBundle{Factory: ofs.Factory{XGhAw: &ofs.GhAwExtension{
-		Permissions: map[string]string{"contents": "read"},
-		SafeOutputs: map[string]any{"noop": map[string]any{}},
+	b := &ofs.FactoryBundle{Factory: ofs.Factory{XGhAw: map[string]any{
+		"permissions":  map[string]any{"contents": "read"},
+		"safe-outputs": map[string]any{"noop": map[string]any{}},
 	}}}
-	b.ResolveAutomation(&ofs.Automation{XGhAw: &ofs.GhAwExtension{
-		Permissions: map[string]string{"id-token": "write"},
-		SafeOutputs: map[string]any{"merge-pull-request": map[string]any{}},
+	b.ResolveAutomation(&ofs.Automation{XGhAw: map[string]any{
+		"permissions":  map[string]any{"id-token": "write"},
+		"safe-outputs": map[string]any{"merge-pull-request": map[string]any{}},
 	}})
 	other := b.ResolveAutomation(&ofs.Automation{}).XGhAw
-	if len(other.Permissions) != 1 || len(other.SafeOutputs) != 1 {
+	if len(other["permissions"].(map[string]any)) != 1 || len(other["safe-outputs"].(map[string]any)) != 1 {
 		t.Errorf("one automation's x-gh-aw leaked into another: %+v", other)
+	}
+}
+
+func TestMergeGhAw(t *testing.T) {
+	got := ofs.MergeGhAw(
+		map[string]any{"env": map[string]any{"A": 1}, "steps": []any{"a"}, "concurrency": map[string]any{"group": "x"}, "strict": false},
+		map[string]any{"env": map[string]any{"B": 2}, "steps": []any{"b"}, "concurrency": map[string]any{"job-discriminator": "y"}, "strict": true},
+	)
+	want := map[string]any{"env": map[string]any{"A": 1, "B": 2}, "steps": []any{"a", "b"}, "concurrency": map[string]any{"job-discriminator": "y"}, "strict": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

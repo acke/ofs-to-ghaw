@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/acke/ofs-to-ghaw/internal/ofs"
@@ -26,13 +27,13 @@ func CompileEngine(source string, eff *ofs.EffectiveConfig, defaultEngine string
 	}
 
 	// Full x-gh-aw.engine override (when it declares its own id) wins completely.
-	if eff.XGhAw != nil && len(eff.XGhAw.Engine) > 0 {
-		if _, hasID := eff.XGhAw.Engine["id"]; hasID {
-			for k, v := range eff.XGhAw.Engine {
-				res.Engine[k] = v
-			}
-			return res
-		}
+	override, _ := eff.XGhAw["engine"].(map[string]any)
+	if id, ok := eff.XGhAw["engine"].(string); ok {
+		override = map[string]any{"id": id}
+	}
+	if _, hasID := override["id"]; hasID {
+		maps.Copy(res.Engine, override)
+		return res
 	}
 
 	harnessType := ""
@@ -96,11 +97,7 @@ func CompileEngine(source string, eff *ofs.EffectiveConfig, defaultEngine string
 	}
 
 	// Partial x-gh-aw.engine overrides (e.g. custom env for Doppler keys) merge on top.
-	if eff.XGhAw != nil && len(eff.XGhAw.Engine) > 0 {
-		for k, v := range eff.XGhAw.Engine {
-			res.Engine[k] = v
-		}
-	}
+	maps.Copy(res.Engine, override)
 
 	return res
 }
