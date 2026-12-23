@@ -23,6 +23,27 @@ func followsBlueprint(b *ofs.FactoryBundle, eff *ofs.EffectiveConfig) bool {
 	return eff.Worker == driver
 }
 
+// stagesHaveHooks reports whether hooks apply to the worker of any stage this automation runs.
+func stagesHaveHooks(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.EffectiveConfig) bool {
+	var hooked func(stages map[string]*ofs.BlueprintStage) bool
+	hooked = func(stages map[string]*ofs.BlueprintStage) bool {
+		for _, st := range stages {
+			if st == nil {
+				continue
+			}
+			if st.Worker != "" && len(b.ResolveAutomation(&ofs.Automation{Worker: st.Worker}).Hooks) > 0 || hooked(st.Stages) {
+				return true
+			}
+		}
+		return false
+	}
+	if a.Stage != "" {
+		st, _ := b.Factory.Blueprint.Stage(a.Stage)
+		return st != nil && hooked(st.Stages)
+	}
+	return followsBlueprint(b, eff) && hooked(b.Factory.Blueprint.Stages)
+}
+
 // blueprintLimits warns about blueprint semantics that prompt text cannot provide.
 func blueprintLimits(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.EffectiveConfig) []Diagnostic {
 	var gates, workers []string
@@ -63,11 +84,24 @@ func blueprintLimits(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.Effective
 	return diags
 }
 
+// describeStart says where a scope begins. The first condition that holds wins.
+func describeStart(start *ofs.BlueprintStart) string {
+	parts := make([]string, 0, len(start.To))
+	for _, edge := range start.To {
+		part := "Start at `" + edge.Stage + "`"
+		if when := strings.TrimSpace(edge.When); when != "" {
+			part += " when " + when
+		}
+		parts = append(parts, strings.TrimSuffix(part, ".")+".")
+	}
+	return strings.Join(parts, " Otherwise: ")
+}
+
 func renderBlueprint(sb *strings.Builder, b *ofs.FactoryBundle) {
 	bp := b.Factory.Blueprint
 	sb.WriteString("## Blueprint workflow\n\n")
-	if bp.Start != nil && bp.Start.To != "" {
-		fmt.Fprintf(sb, "Start at stage **`%s`** and follow transitions in order.\n\n", bp.Start.To)
+	if bp.Start != nil {
+		sb.WriteString(describeStart(bp.Start) + " Follow transitions in order.\n\n")
 	}
 	for _, name := range slices.Sorted(maps.Keys(bp.Stages)) {
 		renderStage(sb, b, name, true)
@@ -112,7 +146,7 @@ func renderStage(sb *strings.Builder, b *ofs.FactoryBundle, name string, routing
 		}
 	}
 	if len(st.Stages) > 0 && st.Start != nil {
-		item("Contains", fmt.Sprintf("the stages %s. Start at `%s`.", strings.Join(slices.Sorted(maps.Keys(st.Stages)), ", "), st.Start.To))
+		item("Contains", fmt.Sprintf("the stages %s. %s", strings.Join(slices.Sorted(maps.Keys(st.Stages)), ", "), describeStart(st.Start)))
 	}
 	sb.WriteString("\n")
 

@@ -2,10 +2,13 @@ package ofs
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -46,9 +49,13 @@ func loadWithVisited(rootDir string, visited map[string]bool) (*FactoryBundle, e
 	if err != nil {
 		return nil, fmt.Errorf("read factory.yaml: %w", err)
 	}
-	if err := yaml.Unmarshal(rawFactory, &b.Factory); err != nil {
+	if err := decode(b, "factory.yaml", rawFactory, &b.Factory); err != nil {
 		return nil, fmt.Errorf("parse factory.yaml: %w", err)
 	}
+	if fileExists(filepath.Join(absRoot, "imports")) {
+		b.LoadIssues = append(b.LoadIssues, Issue{Severity: "error", Path: "imports/", Message: "imports of shared components are not supported"})
+	}
+	b.HasBenchmarks = fileExists(filepath.Join(absRoot, "benchmarks"))
 
 	if err := loadSkillsDir(filepath.Join(absRoot, "skills"), b.Skills); err != nil {
 		return nil, err
@@ -104,6 +111,33 @@ func loadWithVisited(rootDir string, visited map[string]bool) (*FactoryBundle, e
 	return mergeBundles(merged, b), nil
 }
 
+var unknownField = regexp.MustCompile(`field (.+) not found in type`)
+
+// decode parses YAML into out. A key the spec does not define is a warning, because a
+// misspelled one would otherwise be ignored. Keys starting with x- are extensions.
+func decode[T any](b *FactoryBundle, path string, data []byte, out *T) error {
+	if err := yaml.Unmarshal(data, out); err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var typeErr *yaml.TypeError
+	if !errors.As(dec.Decode(new(T)), &typeErr) {
+		return nil
+	}
+	for _, msg := range typeErr.Errors {
+		if m := unknownField.FindStringSubmatch(msg); m != nil && !strings.HasPrefix(m[1], "x-") {
+			b.LoadIssues = append(b.LoadIssues, Issue{Severity: "warning", Path: path, Message: fmt.Sprintf("unknown key %q is ignored", m[1])})
+		}
+	}
+	return nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 // ParseFrontmatter splits a Markdown file with optional leading YAML frontmatter.
 func ParseFrontmatter(data []byte) (frontmatter []byte, body string, err error) {
 	trimmed := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
@@ -128,42 +162,62 @@ func ParseFrontmatter(data []byte) (frontmatter []byte, body string, err error) 
 	return []byte(fm), rest, nil
 }
 
+// loadSkillsDir finds SKILL.md files at any depth. A directory inside a skill belongs to it.
 func loadSkillsDir(dir string, out map[string]*Skill) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
+	if !fileExists(dir) {
+		return nil
+	}
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("read skills dir %s: %w", dir, err)
+		}
+		skillPath := filepath.Join(path, "SKILL.md")
+		if !d.IsDir() || path == dir || !fileExists(skillPath) {
 			return nil
 		}
-		return fmt.Errorf("read skills dir %s: %w", dir, err)
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		skillPath := filepath.Join(dir, e.Name(), "SKILL.md")
-		data, err := os.ReadFile(skillPath)
+		s, err := loadSkill(skillPath)
 		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return fmt.Errorf("read skill %s: %w", skillPath, err)
-		}
-		fm, body, err := ParseFrontmatter(data)
-		if err != nil {
-			return fmt.Errorf("parse skill %s: %w", skillPath, err)
-		}
-		s := &Skill{Name: e.Name(), Path: skillPath, Body: body}
-		if len(fm) > 0 {
-			if err := yaml.Unmarshal(fm, s); err != nil {
-				return fmt.Errorf("unmarshal skill %s: %w", skillPath, err)
-			}
-		}
-		if s.Name == "" {
-			s.Name = e.Name()
+			return err
 		}
 		out[s.Name] = s
+		return filepath.SkipDir
+	})
+}
+
+func loadSkill(skillPath string) (*Skill, error) {
+	data, err := os.ReadFile(skillPath)
+	if err != nil {
+		return nil, fmt.Errorf("read skill %s: %w", skillPath, err)
 	}
-	return nil
+	fm, body, err := ParseFrontmatter(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse skill %s: %w", skillPath, err)
+	}
+	dir := filepath.Dir(skillPath)
+	s := &Skill{Path: skillPath, Body: body}
+	if err := yaml.Unmarshal(fm, s); err != nil {
+		return nil, fmt.Errorf("unmarshal skill %s: %w", skillPath, err)
+	}
+	if s.Name == "" {
+		s.Name = filepath.Base(dir)
+	}
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && path != skillPath {
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return err
+			}
+			s.OtherFiles = append(s.OtherFiles, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list files of skill %s: %w", skillPath, err)
+	}
+	return s, nil
 }
 
 func loadWorkers(root string, b *FactoryBundle) error {
@@ -198,7 +252,7 @@ func loadWorkers(root string, b *FactoryBundle) error {
 			Skills: make(map[string]*Skill),
 		}
 		if len(fm) > 0 {
-			if err := yaml.Unmarshal(fm, w); err != nil {
+			if err := decode(b, "workers/"+e.Name()+"/worker.md", fm, w); err != nil {
 				return fmt.Errorf("unmarshal worker %s: %w", wPath, err)
 			}
 		}
@@ -237,7 +291,7 @@ func loadAutomations(root string, b *FactoryBundle) error {
 		}
 		a := &Automation{Slug: e.Name(), Path: aPath, Body: body}
 		if len(fm) > 0 {
-			if err := yaml.Unmarshal(fm, a); err != nil {
+			if err := decode(b, "automations/"+e.Name()+"/automation.md", fm, a); err != nil {
 				return fmt.Errorf("unmarshal automation %s: %w", aPath, err)
 			}
 		}
@@ -266,7 +320,7 @@ func loadRunners(root string, b *FactoryBundle) error {
 		}
 		slug := strings.TrimSuffix(strings.TrimSuffix(e.Name(), ".yaml"), ".yml")
 		r := &Runner{Slug: slug, Path: rPath}
-		if err := yaml.Unmarshal(data, r); err != nil {
+		if err := decode(b, "runners/"+e.Name(), data, r); err != nil {
 			return fmt.Errorf("unmarshal runner %s: %w", rPath, err)
 		}
 		b.Runners[r.Slug] = r
@@ -294,7 +348,7 @@ func loadWebhooks(root string, b *FactoryBundle) error {
 		}
 		slug := strings.TrimSuffix(strings.TrimSuffix(e.Name(), ".yaml"), ".yml")
 		wh := &Webhook{Slug: slug, Path: wPath}
-		if err := yaml.Unmarshal(data, wh); err != nil {
+		if err := decode(b, "webhooks/"+e.Name(), data, wh); err != nil {
 			return fmt.Errorf("unmarshal webhook %s: %w", wPath, err)
 		}
 		b.Webhooks[wh.Slug] = wh
@@ -329,7 +383,7 @@ func loadScorers(root string, b *FactoryBundle) error {
 		}
 		sc := &Scorer{Slug: e.Name(), Path: sPath, Body: body}
 		if len(fm) > 0 {
-			if err := yaml.Unmarshal(fm, sc); err != nil {
+			if err := decode(b, "scorers/"+e.Name()+"/scorer.md", fm, sc); err != nil {
 				return fmt.Errorf("unmarshal scorer %s: %w", sPath, err)
 			}
 		}
@@ -460,6 +514,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 		if wd.NetworkPolicy != nil {
 			eff.NetworkPolicy = wd.NetworkPolicy
 		}
+		eff.Hooks = wd.Hooks
 		eff.XGhAw = MergeGhAw(eff.XGhAw, wd.XGhAw)
 	}
 
@@ -489,8 +544,13 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 		if w.NetworkPolicy != nil {
 			eff.NetworkPolicy = w.NetworkPolicy
 		}
+		if w.Hooks != nil {
+			eff.Hooks = w.Hooks
+		}
 		eff.XGhAw = MergeGhAw(eff.XGhAw, w.XGhAw)
 	}
+	// A worker cannot remove factory-level hooks.
+	eff.Hooks = slices.Concat(eff.Hooks, b.Factory.Hooks)
 
 	// 4. Automation-level overrides
 	eff.Model, eff.Harness = overrideModel(eff.Model, eff.Harness, a.Model, a.Harness)
