@@ -79,10 +79,6 @@ func CompileEngine(source string, eff *ofs.EffectiveConfig, defaultEngine string
 	if model != "" {
 		res.Engine["model"] = model
 	}
-	if eff.Harness != nil && len(eff.Harness.Auth) > 0 {
-		res.Engine["auth"] = eff.Harness.Auth
-	}
-
 	// OpenAI-compatible Fireworks models on Pi require base URL + network host.
 	if engineID == "pi" && strings.HasPrefix(model, "fireworks/") {
 		res.Engine["model-provider"] = "openai"
@@ -96,10 +92,72 @@ func CompileEngine(source string, eff *ofs.EffectiveConfig, defaultEngine string
 		res.NeedsThreatE = true
 	}
 
+	if eff.Harness != nil && len(eff.Harness.Auth) > 0 {
+		if msg := applyAuth(res.Engine, eff.Harness.Auth, model); msg != "" {
+			res.Diagnostics = append(res.Diagnostics, Diagnostic{Level: "warning", Source: source, Message: msg})
+		}
+	}
+
 	// Partial x-gh-aw.engine overrides (e.g. custom env for Doppler keys) merge on top.
 	maps.Copy(res.Engine, override)
 
 	return res
+}
+
+// applyAuth maps OFS harness.auth onto the engine. A named secret becomes the engine's
+// credential variables; "environment" keeps gh-aw's default secrets. Auth without an OFS
+// source is gh-aw's own engine.auth form. It returns a warning when auth is not applied.
+func applyAuth(engine, auth map[string]any, model string) string {
+	source, hasSource := auth["source"]
+	if !hasSource {
+		engine["auth"] = auth
+		return ""
+	}
+	if source == "environment" {
+		return ""
+	}
+	secret, _ := auth["secretName"].(string)
+	if source != "secret" || secret == "" {
+		return "harness.auth is not applied: it needs source: environment, or source: secret with a secretName"
+	}
+	vars := credentialVars(engine["id"], model)
+	if vars == nil {
+		return fmt.Sprintf("harness.auth secret %q is not applied: no known credential variable for engine %v with model %q; set x-gh-aw.engine.env", secret, engine["id"], model)
+	}
+	env, _ := engine["env"].(map[string]string)
+	if env == nil {
+		env = make(map[string]string, len(vars))
+	}
+	for _, v := range vars {
+		env[v] = "${{ secrets." + secret + " }}"
+	}
+	engine["env"] = env
+	return ""
+}
+
+// credentialVars names the variables gh-aw reads an engine's API key from. Codex reads
+// both of its variables, so setting one would leave the other on the default secret.
+func credentialVars(engine any, model string) []string {
+	openAI := []string{"CODEX_API_KEY", "OPENAI_API_KEY"}
+	switch engine {
+	case "claude":
+		return []string{"ANTHROPIC_API_KEY"}
+	case "codex":
+		return openAI
+	case "gemini":
+		return []string{"GEMINI_API_KEY"}
+	case "copilot":
+		return []string{"COPILOT_GITHUB_TOKEN"}
+	case "pi":
+		// Pi picks its credential from the model's provider prefix.
+		switch provider, _, _ := strings.Cut(model, "/"); provider {
+		case "anthropic":
+			return []string{"ANTHROPIC_API_KEY"}
+		case "openai", "codex", "fireworks":
+			return openAI
+		}
+	}
+	return nil
 }
 
 func inferEngineFromModel(model, fallback string) string {

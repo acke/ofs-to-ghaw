@@ -1,5 +1,7 @@
 package ofs
 
+import "gopkg.in/yaml.v3"
+
 // FactoryBundle holds a loaded Open Factory Spec (v0.2.0) repository tree.
 type FactoryBundle struct {
 	RootDir     string
@@ -78,7 +80,21 @@ type HarnessConfig struct {
 	Type           string         `yaml:"type,omitempty"`
 	Model          string         `yaml:"model,omitempty"`
 	ReasoningLevel string         `yaml:"reasoningLevel,omitempty"`
-	Auth           map[string]any `yaml:"auth,omitempty"`
+	Auth           map[string]any `yaml:"auth,omitempty"` // nil inherits, empty clears
+}
+
+// UnmarshalYAML keeps `auth: null`, which clears inherited auth, distinct from an omitted auth.
+func (h *HarnessConfig) UnmarshalYAML(n *yaml.Node) error {
+	type plain HarnessConfig
+	if err := n.Decode((*plain)(h)); err != nil {
+		return err
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == "auth" && n.Content[i+1].Tag == "!!null" {
+			h.Auth = map[string]any{}
+		}
+	}
+	return nil
 }
 
 // WorkerDefaults defines factory-level execution defaults inherited by workers and automations.

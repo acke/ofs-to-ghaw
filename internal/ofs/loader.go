@@ -573,7 +573,7 @@ func mergeHarness(base, over *HarnessConfig) *HarnessConfig {
 	if over.ReasoningLevel != "" {
 		out.ReasoningLevel = over.ReasoningLevel
 	}
-	if len(over.Auth) > 0 {
+	if over.Auth != nil {
 		out.Auth = over.Auth
 	}
 	return out
