@@ -30,6 +30,23 @@ ofs-to-ghaw compile --out .github/workflows --scorers ./examples/acme-factory
 ofs-to-ghaw compile --out .github/workflows --scorers --gh-aw-compile ./examples/acme-factory
 ```
 
+## Choosing what to generate
+
+A factory can hold automations that other tools run, so nothing is generated until you opt in:
+
+```yaml
+x-gh-aw:
+  enabled: true
+```
+
+Set it on one automation or scorer, or in `factory.yaml` to include everything and `enabled: false` on the exceptions. Use `x-target: <name>` to record what runs an automation instead. `compile` lists everything it skipped:
+
+```text
+skipped 2:
+  automation slack-digest: x-target: warp
+  automation triage: no target. Set x-gh-aw.enabled: true to generate it, or x-target to name what runs it
+```
+
 ## OFS v0.2.0 → `gh-aw` Mapping
 
 | Open Factory Spec (v0.2.0) | GitHub Agentic Workflows (`gh-aw`) |
@@ -50,7 +67,7 @@ ofs-to-ghaw compile --out .github/workflows --scorers --gh-aw-compile ./examples
 | `networkPolicy.deniedHosts` | `network: { blocked: [...] }` |
 | `mcpServers` (HTTP/HTTPS & stdio) | `mcp-servers:` |
 | `scorers/<slug>/scorer.md` (`--scorers`) | `.github/workflows/<prefix>scorer-<slug>.md` (`on: workflow_run` + `workflow_dispatch`) |
-| `x-gh-aw:` (valid OFS `^x-` extension) | Any `gh-aw` frontmatter key, merged over the compiled output. Compiler-only keys: `fork-guard`, `protected-files` |
+| `x-gh-aw:` (valid OFS `^x-` extension) | Any `gh-aw` frontmatter key, merged over the compiled output. Compiler-only keys: `enabled`, `fork-guard`, `protected-files` |
 
 ## Lossy / Non-Native Features
 

@@ -83,7 +83,7 @@ func TestHarnessAuthPassesGhAwCompile(t *testing.T) {
 		t.Fatalf("git init: %v (%s)", err, out)
 	}
 	b := &ofs.FactoryBundle{
-		Factory: ofs.Factory{Name: "f", WorkerDefaults: &ofs.WorkerDefaults{Harness: &ofs.HarnessConfig{
+		Factory: ofs.Factory{Name: "f", XGhAw: map[string]any{"enabled": true}, WorkerDefaults: &ofs.WorkerDefaults{Harness: &ofs.HarnessConfig{
 			Type: "codex", Auth: map[string]any{"source": "secret", "secretName": "TEAM_KEY"},
 		}}},
 		Automations: map[string]*ofs.Automation{"a": {Slug: "a"}},

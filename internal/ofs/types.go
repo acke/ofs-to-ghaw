@@ -199,6 +199,7 @@ type Automation struct {
 	MCPServers    map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
 	RequiredRepos []Repository              `yaml:"requiredRepos,omitempty"`
 	Triggers      []Trigger                 `yaml:"triggers,omitempty"`
+	XTarget       string                    `yaml:"x-target,omitempty"` // names what runs this instead of gh-aw
 	XGhAw         map[string]any            `yaml:"x-gh-aw,omitempty"`
 }
 
@@ -267,6 +268,7 @@ type Scorer struct {
 	Runner       string                    `yaml:"runner,omitempty"`
 	Secrets      []string                  `yaml:"secrets,omitempty"`
 	MCPServers   map[string]MCPServerEntry `yaml:"mcpServers,omitempty"`
+	XTarget      string                    `yaml:"x-target,omitempty"` // names what runs this instead of gh-aw
 	XGhAw        map[string]any            `yaml:"x-gh-aw,omitempty"`
 }
 

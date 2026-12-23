@@ -142,6 +142,16 @@ func runCompile(args []string) int {
 	for _, f := range res.Files {
 		fmt.Printf("wrote %s\n", filepath.Join(*outDir, f.RelPath))
 	}
+	if len(res.Skipped) > 0 {
+		fmt.Printf("skipped %d:\n", len(res.Skipped))
+		for _, s := range res.Skipped {
+			fmt.Printf("  %s: %s\n", s.Source, s.Reason)
+			// A workflow generated earlier keeps running on GitHub until it is deleted.
+			if old := filepath.Join(*outDir, s.RelPath); fileExists(old) {
+				fmt.Printf("    %s still exists; delete it and its .lock.yml to stop it running\n", old)
+			}
+		}
+	}
 
 	if *runGhAw {
 		wfIDs := make([]string, 0, len(res.Files))
@@ -163,4 +173,9 @@ func runCompile(args []string) int {
 	}
 
 	return 0
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
