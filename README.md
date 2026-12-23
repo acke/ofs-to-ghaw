@@ -41,6 +41,7 @@ ofs-to-ghaw compile --out .github/workflows --scorers --gh-aw-compile ./examples
 | `triggers`: `webhook`, `linear`, `jira`, `slack` | `on: repository_dispatch` + `workflow_dispatch` (with diagnostic) |
 | `workerDefaults` → `worker.md` → `automation.md` | OFS §4 inheritance resolution |
 | `harness` / `model` (`claude-code`, `codex`, `copilot`, `gemini`, `pi`) | `engine: { id, model, ... }` (`oz` falls back to `--default-engine` with warning) |
+| `harness.auth` (`source: secret`, `secretName`) | `engine.env: { <API key variable>: ${{ secrets.<secretName> }} }` |
 | `workerRole` (`review`, `triage`, `implement`, `foreman`, ...) | Least-privilege `safe-outputs:` defaults (`protected-files: request-review`) |
 | `skills/` + `workers/<name>/skills/` | Bundled into prompt with OFS §4 precedence (worker overrides factory) |
 | `factory.yaml` `blueprint` + `stages/<name>.md` | Structured stage, transition, and human-gate instructions in workflow body |
@@ -56,6 +57,7 @@ ofs-to-ghaw compile --out .github/workflows --scorers --gh-aw-compile ./examples
 Features with no direct `gh-aw` equivalent are never silently ignored — the compiler emits clear diagnostics:
 - `harness.type: oz` → falls back to `--default-engine` (`claude`) with a warning.
 - Trigger filters other than `repos`, `label`/`labels`, `paths`, `branches`, `workflows` and `webhook` on the events that support them → warning, because the workflow then fires more often than declared.
+- `harness.auth` with a secret for an engine and model whose key variable is unknown → warning, not applied.
 - `harness.reasoningLevel`, `secrets`, `requiredRepos`, runner `platform.arch`, `platform.linux`, `platform.mac`, `instanceShape` and `capabilities` → warning, not applied.
 - `hooks` → informs that `gh-aw` enforces write boundaries via `safe-outputs` and `protected-files`.
 - External triggers (`webhook`, `linear`, `jira`, `slack`) → compiled to `repository_dispatch` + `workflow_dispatch` with setup guidance.
