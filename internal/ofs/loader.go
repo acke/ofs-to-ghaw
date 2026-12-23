@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -382,7 +383,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 	if b.Factory.NetworkPolicy != nil {
 		eff.NetworkPolicy = b.Factory.NetworkPolicy
 	}
-	eff.XGhAw = mergeGhAw(eff.XGhAw, b.Factory.XGhAw)
+	eff.XGhAw = MergeGhAw(eff.XGhAw, b.Factory.XGhAw)
 
 	// 2. workerDefaults (or legacy agentDefaults alias)
 	wd := b.Factory.WorkerDefaults
@@ -403,7 +404,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 		if wd.NetworkPolicy != nil {
 			eff.NetworkPolicy = wd.NetworkPolicy
 		}
-		eff.XGhAw = mergeGhAw(eff.XGhAw, wd.XGhAw)
+		eff.XGhAw = MergeGhAw(eff.XGhAw, wd.XGhAw)
 	}
 
 	// 3. Target worker (defaults to foreman per OFS §5.4)
@@ -428,7 +429,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 		if w.NetworkPolicy != nil {
 			eff.NetworkPolicy = w.NetworkPolicy
 		}
-		eff.XGhAw = mergeGhAw(eff.XGhAw, w.XGhAw)
+		eff.XGhAw = MergeGhAw(eff.XGhAw, w.XGhAw)
 	}
 
 	// 4. Automation-level overrides
@@ -441,7 +442,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 	}
 	eff.Secrets = union(eff.Secrets, a.Secrets)
 	mergeMCP(eff.MCPServers, a.MCPServers)
-	eff.XGhAw = mergeGhAw(eff.XGhAw, a.XGhAw)
+	eff.XGhAw = MergeGhAw(eff.XGhAw, a.XGhAw)
 	if w != nil {
 		eff.RequiredRepos = union(eff.RequiredRepos, w.RequiredRepos)
 	}
@@ -450,7 +451,7 @@ func (b *FactoryBundle) ResolveAutomation(a *Automation) *EffectiveConfig {
 	if runnerName != "" {
 		eff.Runner = b.Runners[runnerName]
 		if eff.Runner != nil {
-			eff.XGhAw = mergeGhAw(eff.XGhAw, eff.Runner.XGhAw)
+			eff.XGhAw = MergeGhAw(eff.XGhAw, eff.Runner.XGhAw)
 		}
 	}
 
@@ -486,7 +487,7 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 	if b.Factory.NetworkPolicy != nil {
 		eff.NetworkPolicy = b.Factory.NetworkPolicy
 	}
-	eff.XGhAw = mergeGhAw(eff.XGhAw, b.Factory.XGhAw)
+	eff.XGhAw = MergeGhAw(eff.XGhAw, b.Factory.XGhAw)
 
 	var runnerName string
 	if sd := b.Factory.ScorerDefaults; sd != nil {
@@ -499,7 +500,7 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 		}
 		eff.Secrets = union(eff.Secrets, sd.Secrets)
 		mergeMCP(eff.MCPServers, sd.MCPServers)
-		eff.XGhAw = mergeGhAw(eff.XGhAw, sd.XGhAw)
+		eff.XGhAw = MergeGhAw(eff.XGhAw, sd.XGhAw)
 	}
 
 	if s.Model != "" {
@@ -510,7 +511,7 @@ func (b *FactoryBundle) ResolveScorer(s *Scorer) *EffectiveConfig {
 	}
 	eff.Secrets = union(eff.Secrets, s.Secrets)
 	mergeMCP(eff.MCPServers, s.MCPServers)
-	eff.XGhAw = mergeGhAw(eff.XGhAw, s.XGhAw)
+	eff.XGhAw = MergeGhAw(eff.XGhAw, s.XGhAw)
 
 	if runnerName != "" {
 		eff.Runner = b.Runners[runnerName]
@@ -567,85 +568,34 @@ func mergeHarness(base, over *HarnessConfig) *HarnessConfig {
 	return out
 }
 
-func mergeGhAw(base, over *GhAwExtension) *GhAwExtension {
-	if base == nil && over == nil {
-		return nil
-	}
-	out := &GhAwExtension{}
-	if base != nil {
-		*out = *base
-	}
-	if over == nil {
-		return out
-	}
-	if len(over.Environment) > 0 {
-		out.Environment = over.Environment
-	}
-	if len(over.Permissions) > 0 {
-		out.Permissions = maps.Clone(out.Permissions)
-		if out.Permissions == nil {
-			out.Permissions = make(map[string]string)
+// MergeGhAw overlays one gh-aw frontmatter map on another without modifying either.
+// Step lists, imports and protected-files append. Maps merge one level deep, except
+// engine, environment and concurrency, which replace like every other value.
+func MergeGhAw(base, over map[string]any) map[string]any {
+	out := make(map[string]any, len(base)+len(over))
+	maps.Copy(out, base)
+	for k, v := range over {
+		switch k {
+		case "engine", "environment", "concurrency":
+			out[k] = v
+			continue
+		case "imports", "pre-steps", "steps", "pre-agent-steps", "post-steps", "protected-files":
+			b, okBase := out[k].([]any)
+			o, okOver := v.([]any)
+			if okBase && okOver {
+				out[k] = slices.Concat(b, o)
+				continue
+			}
 		}
-		for k, v := range over.Permissions {
-			out.Permissions[k] = v
+		b, okBase := out[k].(map[string]any)
+		o, okOver := v.(map[string]any)
+		if okBase && okOver {
+			merged := maps.Clone(b)
+			maps.Copy(merged, o)
+			out[k] = merged
+			continue
 		}
-	}
-	if over.TimeoutMinutes != nil {
-		out.TimeoutMinutes = over.TimeoutMinutes
-	}
-	if over.MaxAICredits != nil {
-		out.MaxAICredits = over.MaxAICredits
-	}
-	if len(over.Concurrency) > 0 {
-		out.Concurrency = over.Concurrency
-	}
-	if len(over.Imports) > 0 {
-		out.Imports = append(append([]any{}, out.Imports...), over.Imports...)
-	}
-	if len(over.PreSteps) > 0 {
-		out.PreSteps = append(append([]map[string]any{}, out.PreSteps...), over.PreSteps...)
-	}
-	if len(over.SafeOutputs) > 0 {
-		out.SafeOutputs = maps.Clone(out.SafeOutputs)
-		if out.SafeOutputs == nil {
-			out.SafeOutputs = make(map[string]any)
-		}
-		for k, v := range over.SafeOutputs {
-			out.SafeOutputs[k] = v
-		}
-	}
-	if len(over.Tools) > 0 {
-		out.Tools = maps.Clone(out.Tools)
-		if out.Tools == nil {
-			out.Tools = make(map[string]any)
-		}
-		for k, v := range over.Tools {
-			out.Tools[k] = v
-		}
-	}
-	if len(over.Engine) > 0 {
-		out.Engine = over.Engine
-	}
-	if len(over.Jobs) > 0 {
-		out.Jobs = maps.Clone(out.Jobs)
-		if out.Jobs == nil {
-			out.Jobs = make(map[string]any)
-		}
-		for k, v := range over.Jobs {
-			out.Jobs[k] = v
-		}
-	}
-	if over.RunsOn != "" {
-		out.RunsOn = over.RunsOn
-	}
-	if over.ForkGuard != nil {
-		out.ForkGuard = over.ForkGuard
-	}
-	if len(over.ProtectedFiles) > 0 {
-		out.ProtectedFiles = union(out.ProtectedFiles, over.ProtectedFiles)
-	}
-	if over.If != "" {
-		out.If = over.If
+		out[k] = v
 	}
 	return out
 }

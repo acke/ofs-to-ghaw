@@ -87,6 +87,13 @@ func TestEndToEndGhAwCompile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
+	// Keys the compiler has no knowledge of must reach gh aw and be accepted by it.
+	bundle.Automations["pr-review"].XGhAw = map[string]any{
+		"max-turns":  7,
+		"runtimes":   map[string]any{"node": map[string]any{"version": "22"}},
+		"post-steps": []any{map[string]any{"name": "Done", "run": "echo done"}},
+		"on":         map[string]any{"reaction": "eyes"},
+	}
 
 	res, err := compiler.Compile(bundle, compiler.Options{
 		DefaultEngine:  "claude",
@@ -171,20 +178,20 @@ func TestHarnessAuthPreStepsAndThreatDetectionOverride(t *testing.T) {
 					Event:    "pull_request_labeled",
 					Filter:   map[string]any{"label": "raik-pi"},
 				}},
-				XGhAw: &ofs.GhAwExtension{
-					PreSteps: []map[string]any{{
+				XGhAw: map[string]any{
+					"pre-steps": []any{map[string]any{
 						"name": "Fetch key",
 						"id":   "fireworks_key",
 						"run":  "echo key=test",
 					}},
-					Engine: map[string]any{
+					"engine": map[string]any{
 						"env": map[string]string{
 							"OPENAI_BASE_URL": "https://api.fireworks.ai/inference/v1",
 							"CODEX_API_KEY":   "${{ steps.fireworks_key.outputs.key }}",
 							"OPENAI_API_KEY":  "${{ steps.fireworks_key.outputs.key }}",
 						},
 					},
-					SafeOutputs: map[string]any{
+					"safe-outputs": map[string]any{
 						"threat-detection": map[string]any{
 							"report-as-issue": false,
 							"engine": map[string]any{
@@ -234,6 +241,62 @@ func TestHarnessAuthPreStepsAndThreatDetectionOverride(t *testing.T) {
 	} {
 		if !strings.Contains(pi, want) {
 			t.Errorf("ai-review-pi.md missing %q:\n%s", want, pi)
+		}
+	}
+}
+
+func TestExtensionPassthrough(t *testing.T) {
+	b := &ofs.FactoryBundle{
+		Factory: ofs.Factory{Name: "f", XGhAw: map[string]any{
+			"some-future-key": "kept",
+			"steps":           []any{map[string]any{"run": "echo extra"}},
+			"on":              map[string]any{"reaction": "eyes"},
+			"network":         map[string]any{"allowed-input": true},
+			"permissions":     map[string]any{"actions": "read"},
+			"fork-guard":      false,
+			"protected-files": []any{"go.mod"},
+		}},
+		Workers: map[string]*ofs.Worker{"f": {WorkerRole: "foreman", Runner: "l"}},
+		Runners: map[string]*ofs.Runner{"l": {SetupCommands: []string{"echo setup"}}},
+		Automations: map[string]*ofs.Automation{"a": {
+			Slug: "a", Triggers: []ofs.Trigger{gh("push", nil)}, XGhAw: map[string]any{"name": "Custom"},
+		}},
+		Scorers: map[string]*ofs.Scorer{"s": {Slug: "s", Name: "s"}},
+	}
+	b.Factory.NetworkPolicy = &ofs.NetworkPolicy{AllowedHosts: []string{"ok.example.com"}}
+	res, err := compiler.Compile(b, compiler.Options{IncludeScorers: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf, scorer := res.Files[0].Content, res.Files[1].Content
+	for _, want := range []string{
+		"some-future-key: kept", "echo setup", "echo extra", "reaction: eyes", "push: {}",
+		"allowed-input: true", "ok.example.com", "actions: read", "contents: read", "- `go.mod`",
+	} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("workflow missing %q:\n%s", want, wf)
+		}
+	}
+	for _, reject := range []string{"fork-guard", "protected-files:"} {
+		if strings.Contains(wf, reject) {
+			t.Errorf("compiler setting %q leaked into frontmatter", reject)
+		}
+	}
+	for _, want := range []string{"some-future-key: kept", "- Custom"} {
+		if !strings.Contains(scorer, want) {
+			t.Errorf("scorer missing %q:\n%s", want, scorer)
+		}
+	}
+}
+
+func TestInvalidCompilerSettingsFail(t *testing.T) {
+	for key, val := range map[string]any{"fork-guard": "false", "protected-files": "go.mod"} {
+		b := &ofs.FactoryBundle{
+			Factory:     ofs.Factory{XGhAw: map[string]any{key: val}},
+			Automations: map[string]*ofs.Automation{"a": {Slug: "a"}},
+		}
+		if _, err := compiler.Compile(b, compiler.Options{}); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s: want error naming the key, got %v", key, err)
 		}
 	}
 }

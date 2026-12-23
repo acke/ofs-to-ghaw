@@ -3,6 +3,7 @@ package compiler
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -131,8 +132,14 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 	var diags []Diagnostic
 
 	forkGuard := opts.ForkGuard
-	if eff.XGhAw != nil && eff.XGhAw.ForkGuard != nil {
-		forkGuard = *eff.XGhAw.ForkGuard
+	if v, ok := eff.XGhAw["fork-guard"]; ok {
+		if forkGuard, ok = v.(bool); !ok {
+			return GeneratedFile{}, "", nil, fmt.Errorf("x-gh-aw.fork-guard must be true or false, got %v", v)
+		}
+	}
+	protected, err := protectedFiles(eff.XGhAw)
+	if err != nil {
+		return GeneratedFile{}, "", nil, err
 	}
 
 	trig := CompileTriggers(a, forkGuard)
@@ -158,60 +165,27 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 	fm["description"] = desc
 	fm["on"] = trig.On
 
-	ifExpr := trig.IfExpr
-	if eff.XGhAw != nil && eff.XGhAw.If != "" {
-		ifExpr = eff.XGhAw.If
-	}
-	if ifExpr != "" {
-		fm["if"] = ifExpr
+	if trig.IfExpr != "" {
+		fm["if"] = trig.IfExpr
 	}
 
 	// Permissions (least privilege, matching default toolsets)
-	perms := map[string]string{
+	perms := map[string]any{
 		"contents":      "read",
 		"pull-requests": "read",
 	}
 	if !trig.IsPRTrigger {
 		perms["issues"] = "read"
 	}
-	if eff.XGhAw != nil {
-		for k, v := range eff.XGhAw.Permissions {
-			perms[k] = v
-		}
-	}
 	fm["permissions"] = perms
-
-	if eff.XGhAw != nil && len(eff.XGhAw.Environment) > 0 {
-		fm["environment"] = eff.XGhAw.Environment
-	}
 
 	timeout := 30
 	if NeedsEditTools(safeOut) {
 		timeout = 45
 	}
-	if eff.XGhAw != nil && eff.XGhAw.TimeoutMinutes != nil {
-		timeout = *eff.XGhAw.TimeoutMinutes
-	}
 	fm["timeout-minutes"] = timeout
-
-	if eff.XGhAw != nil && eff.XGhAw.MaxAICredits != nil {
-		fm["max-ai-credits"] = *eff.XGhAw.MaxAICredits
-	}
-
-	if eff.XGhAw != nil && len(eff.XGhAw.Concurrency) > 0 {
-		fm["concurrency"] = eff.XGhAw.Concurrency
-	} else {
-		fm["concurrency"] = map[string]any{
-			"job-discriminator": "${{ github.run_id }}",
-		}
-	}
-
-	if eff.XGhAw != nil && len(eff.XGhAw.Imports) > 0 {
-		fm["imports"] = eff.XGhAw.Imports
-	}
-
-	if eff.XGhAw != nil && len(eff.XGhAw.PreSteps) > 0 {
-		fm["pre-steps"] = eff.XGhAw.PreSteps
+	fm["concurrency"] = map[string]any{
+		"job-discriminator": "${{ github.run_id }}",
 	}
 
 	// Runner platform -> runs-on, setupCommands -> steps
@@ -219,7 +193,7 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 		fm["runs-on"] = runsOn
 	}
 	if eff.Runner != nil && len(eff.Runner.SetupCommands) > 0 {
-		steps := make([]map[string]any, 0, len(eff.Runner.SetupCommands))
+		steps := make([]any, 0, len(eff.Runner.SetupCommands))
 		for idx, cmd := range eff.Runner.SetupCommands {
 			steps = append(steps, map[string]any{
 				"name": fmt.Sprintf("Runner setup (%d)", idx+1),
@@ -241,11 +215,6 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 		tools["edit"] = nil
 		tools["bash"] = true
 	}
-	if eff.XGhAw != nil {
-		for k, v := range eff.XGhAw.Tools {
-			tools[k] = v
-		}
-	}
 	fm["tools"] = tools
 
 	// MCP servers + collect remote hosts for network egress allowlist.
@@ -259,21 +228,55 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 
 	fm["safe-outputs"] = safeOut
 
-	if eff.XGhAw != nil && len(eff.XGhAw.Jobs) > 0 {
-		fm["jobs"] = eff.XGhAw.Jobs
-	}
+	fm = applyExtension(fm, eff.XGhAw)
 
-	body := renderAutomationBody(b, a, eff, title, trig.IsPRTrigger)
+	body := renderAutomationBody(b, a, eff, title, trig.IsPRTrigger, protected)
 	content, err := renderWorkflowMarkdown(fm, body)
 	if err != nil {
 		return GeneratedFile{}, "", diags, err
+	}
+
+	// Scorers reference workflows by name; gh-aw uses the H1 title unless name is set.
+	wfName := title
+	if name, ok := fm["name"].(string); ok && name != "" {
+		wfName = name
 	}
 
 	fileName := fmt.Sprintf("%s%s.md", opts.Prefix, a.Slug)
 	return GeneratedFile{
 		RelPath: fileName,
 		Content: content,
-	}, title, diags, nil
+	}, wfName, diags, nil
+}
+
+// applyExtension overlays x-gh-aw on the compiled frontmatter. CompileEngine has
+// already resolved engine; fork-guard and protected-files are compiler settings.
+func applyExtension(fm, ext map[string]any) map[string]any {
+	ext = maps.Clone(ext)
+	for _, k := range []string{"engine", "fork-guard", "protected-files"} {
+		delete(ext, k)
+	}
+	return ofs.MergeGhAw(fm, ext)
+}
+
+func protectedFiles(ext map[string]any) ([]string, error) {
+	raw, ok := ext["protected-files"]
+	if !ok {
+		return nil, nil
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("x-gh-aw.protected-files must be a list of path patterns, got %v", raw)
+	}
+	var out []string
+	for _, v := range list {
+		p, ok := v.(string)
+		if !ok {
+			return nil, fmt.Errorf("x-gh-aw.protected-files entries must be strings, got %v", v)
+		}
+		out = appendUnique(out, p)
+	}
+	return out, nil
 }
 
 func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string, opts Options) (GeneratedFile, []Diagnostic, error) {
@@ -304,7 +307,7 @@ func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string,
 	fm := map[string]any{
 		"description": desc,
 		"on":          onBlock,
-		"permissions": map[string]string{
+		"permissions": map[string]any{
 			"actions":       "read",
 			"contents":      "read",
 			"pull-requests": "read",
@@ -328,6 +331,8 @@ func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string,
 			"report-missing-data":     map[string]any{"create-issue": false},
 		},
 	}
+
+	fm = applyExtension(fm, eff.XGhAw)
 
 	var body strings.Builder
 	fmt.Fprintf(&body, "# Scorer: %s\n\n", sc.Name)
@@ -360,9 +365,6 @@ func compileScorer(b *ofs.FactoryBundle, sc *ofs.Scorer, workflowNames []string,
 }
 
 func resolveRunsOn(eff *ofs.EffectiveConfig) string {
-	if eff.XGhAw != nil && eff.XGhAw.RunsOn != "" {
-		return eff.XGhAw.RunsOn
-	}
 	if eff.Runner == nil {
 		return ""
 	}
@@ -481,7 +483,7 @@ func unmappedSettings(source string, eff *ofs.EffectiveConfig) []Diagnostic {
 	return diags
 }
 
-func renderAutomationBody(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.EffectiveConfig, title string, isPR bool) string {
+func renderAutomationBody(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.EffectiveConfig, title string, isPR bool, protected []string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# %s\n\n", title)
 	fmt.Fprintf(&sb, "<!-- Compiled from Open Factory Spec (v%s): factory=%s, automation=%s -->\n\n",
@@ -523,10 +525,10 @@ func renderAutomationBody(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.Effe
 		renderBlueprint(&sb, b.Factory.Blueprint, b.Stages)
 	}
 
-	if eff.XGhAw != nil && len(eff.XGhAw.ProtectedFiles) > 0 {
+	if len(protected) > 0 {
 		sb.WriteString("## Protected paths\n\n")
 		sb.WriteString("Never modify any file matching these paths; escalate for human review instead:\n\n")
-		for _, p := range eff.XGhAw.ProtectedFiles {
+		for _, p := range protected {
 			fmt.Fprintf(&sb, "- `%s`\n", p)
 		}
 		sb.WriteString("\n")
