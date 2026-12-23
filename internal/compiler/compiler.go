@@ -248,6 +248,7 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) (G
 
 	fm = applyExtension(fm, eff.XGhAw)
 
+	diags = append(diags, blueprintLimits(b, a, eff)...)
 	body := renderAutomationBody(b, a, eff, title, trig.IsPRTrigger, protected)
 	content, err := renderWorkflowMarkdown(fm, body)
 	if err != nil {
@@ -547,17 +548,11 @@ func renderAutomationBody(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.Effe
 		sb.WriteString("\n\n")
 	}
 
-	// Stage prompt or full blueprint workflow
 	if a.Stage != "" {
-		if st := b.Stages[a.Stage]; st != nil {
-			fmt.Fprintf(&sb, "## Stage: %s\n\n", a.Stage)
-			sb.WriteString(st.Body)
-			sb.WriteString("\n\n")
-		} else if b.Factory.Blueprint != nil && b.Factory.Blueprint.Stages[a.Stage] != nil {
-			renderSingleBlueprintStage(&sb, a.Stage, b.Factory.Blueprint.Stages[a.Stage])
-		}
-	} else if b.Factory.Blueprint != nil && len(b.Factory.Blueprint.Stages) > 0 {
-		renderBlueprint(&sb, b.Factory.Blueprint, b.Stages)
+		sb.WriteString("## Blueprint stage\n\n")
+		renderStage(&sb, b, a.Stage)
+	} else if followsBlueprint(b, eff) {
+		renderBlueprint(&sb, b)
 	}
 
 	if len(protected) > 0 {
@@ -582,71 +577,6 @@ func renderAutomationBody(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.Effe
 	}
 
 	return strings.TrimSpace(sb.String()) + "\n"
-}
-
-func renderBlueprint(sb *strings.Builder, bp *ofs.Blueprint, stageFiles map[string]*ofs.StageFile) {
-	sb.WriteString("## Blueprint workflow\n\n")
-	if bp.Start != nil && bp.Start.To != "" {
-		fmt.Fprintf(sb, "Start at stage **`%s`** and follow transitions in order.\n\n", bp.Start.To)
-	}
-	names := make([]string, 0, len(bp.Stages))
-	for k := range bp.Stages {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		renderSingleBlueprintStage(sb, name, bp.Stages[name])
-		if sf := stageFiles[name]; sf != nil && sf.Body != "" {
-			sb.WriteString(sf.Body)
-			sb.WriteString("\n\n")
-		}
-	}
-}
-
-func renderSingleBlueprintStage(sb *strings.Builder, name string, st *ofs.BlueprintStage) {
-	if st == nil {
-		return
-	}
-	fmt.Fprintf(sb, "### Stage: %s\n\n", name)
-	if st.Inputs != "" {
-		fmt.Fprintf(sb, "- **Inputs**: %s\n", strings.TrimSpace(st.Inputs))
-	}
-	if st.Outputs != "" {
-		fmt.Fprintf(sb, "- **Outputs**: %s\n", strings.TrimSpace(st.Outputs))
-	}
-	if st.Prompt != "" {
-		fmt.Fprintf(sb, "- **Instructions**: %s\n", strings.TrimSpace(st.Prompt))
-	}
-	if len(st.Gates) > 0 {
-		gateNames := make([]string, 0, len(st.Gates))
-		for k := range st.Gates {
-			gateNames = append(gateNames, k)
-		}
-		sort.Strings(gateNames)
-		for _, gn := range gateNames {
-			g := st.Gates[gn]
-			if g == nil {
-				continue
-			}
-			fmt.Fprintf(sb, "- **Human gate `%s`**: when %s — pause and request human input (%s).\n",
-				gn, strings.TrimSpace(g.When), strings.TrimSpace(g.Prompt))
-		}
-	}
-	switch to := st.To.(type) {
-	case string:
-		if to != "" {
-			fmt.Fprintf(sb, "- **Next**: `%s`\n", to)
-		}
-	case []any:
-		for _, raw := range to {
-			if m, ok := raw.(map[string]any); ok {
-				target, _ := m["stage"].(string)
-				when, _ := m["when"].(string)
-				fmt.Fprintf(sb, "- **Transition to `%s`**: %s\n", target, strings.TrimSpace(when))
-			}
-		}
-	}
-	sb.WriteString("\n")
 }
 
 func renderWorkflowMarkdown(frontmatter map[string]any, body string) (string, error) {

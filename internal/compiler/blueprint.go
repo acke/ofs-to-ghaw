@@ -1,0 +1,128 @@
+package compiler
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/acke/ofs-to-ghaw/internal/ofs"
+)
+
+// followsBlueprint reports whether an automation without a stage runs the blueprint. The
+// blueprint's worker drives it, so an automation for another worker does not (OFS §5.3).
+func followsBlueprint(b *ofs.FactoryBundle, eff *ofs.EffectiveConfig) bool {
+	bp := b.Factory.Blueprint
+	if bp == nil || len(bp.Stages) == 0 {
+		return false
+	}
+	driver := b.Workers[bp.Worker]
+	if driver == nil {
+		driver = b.Foreman()
+	}
+	return eff.Worker == driver
+}
+
+// blueprintLimits warns about blueprint semantics that prompt text cannot provide.
+func blueprintLimits(b *ofs.FactoryBundle, a *ofs.Automation, eff *ofs.EffectiveConfig) []Diagnostic {
+	var gates, workers []string
+	var visit func(name string, st *ofs.BlueprintStage)
+	visit = func(name string, st *ofs.BlueprintStage) {
+		if st == nil {
+			return
+		}
+		for _, gate := range slices.Sorted(maps.Keys(st.Gates)) {
+			gates = append(gates, name+"/"+gate)
+		}
+		if st.Worker != "" && (eff.Worker == nil || st.Worker != eff.Worker.Slug) {
+			workers = append(workers, fmt.Sprintf("%s (%s)", name, st.Worker))
+		}
+		for _, child := range slices.Sorted(maps.Keys(st.Stages)) {
+			visit(child, st.Stages[child])
+		}
+	}
+	if a.Stage != "" {
+		st, _ := b.Factory.Blueprint.Stage(a.Stage)
+		visit(a.Stage, st)
+	} else if followsBlueprint(b, eff) {
+		for _, name := range slices.Sorted(maps.Keys(b.Factory.Blueprint.Stages)) {
+			visit(name, b.Factory.Blueprint.Stages[name])
+		}
+	}
+
+	var diags []Diagnostic
+	warn := func(msg string) {
+		diags = append(diags, Diagnostic{Level: "warning", Source: a.Slug, Message: msg})
+	}
+	if len(gates) > 0 {
+		warn(fmt.Sprintf("gates (%s) are only prompt text: nothing stops the agent from continuing without approval", strings.Join(gates, ", ")))
+	}
+	if len(workers) > 0 {
+		warn(fmt.Sprintf("one agent runs every stage, so these stages do not use their own worker's model, skills or permissions: %s", strings.Join(workers, ", ")))
+	}
+	return diags
+}
+
+func renderBlueprint(sb *strings.Builder, b *ofs.FactoryBundle) {
+	bp := b.Factory.Blueprint
+	sb.WriteString("## Blueprint workflow\n\n")
+	if bp.Start != nil && bp.Start.To != "" {
+		fmt.Fprintf(sb, "Start at stage **`%s`** and follow transitions in order.\n\n", bp.Start.To)
+	}
+	for _, name := range slices.Sorted(maps.Keys(bp.Stages)) {
+		renderStage(sb, b, name)
+	}
+}
+
+// renderStage writes a stage, the stages nested in it, and its stages/<name>.md text.
+func renderStage(sb *strings.Builder, b *ofs.FactoryBundle, name string) {
+	fmt.Fprintf(sb, "### Stage: %s\n\n", name)
+	st, _ := b.Factory.Blueprint.Stage(name)
+	if st == nil {
+		st = &ofs.BlueprintStage{}
+	}
+	item := func(label, text string) {
+		if text = strings.TrimSpace(text); text != "" {
+			fmt.Fprintf(sb, "- **%s**: %s\n", label, text)
+		}
+	}
+	item("Inputs", st.Inputs)
+	item("Outputs", st.Outputs)
+	if st.Prompt.File == "" {
+		item("Instructions", st.Prompt.Text)
+	}
+	for _, name := range slices.Sorted(maps.Keys(st.Gates)) {
+		if g := st.Gates[name]; g != nil {
+			when := "always"
+			if w := strings.TrimSpace(g.When); w != "" {
+				when = "when " + w
+			}
+			item("Human gate `"+name+"`", fmt.Sprintf("%s, stop and ask a human: %s Expected answer: %s", when, strings.TrimSpace(g.Prompt), strings.TrimSpace(g.Outputs)))
+		}
+	}
+	for _, edge := range st.To {
+		if edge.When == "" {
+			item("Next", "`"+edge.Stage+"`")
+		} else {
+			item("Transition to `"+edge.Stage+"`", edge.When)
+		}
+	}
+	if len(st.Stages) > 0 && st.Start != nil {
+		item("Contains", fmt.Sprintf("the stages %s. Start at `%s`.", strings.Join(slices.Sorted(maps.Keys(st.Stages)), ", "), st.Start.To))
+	}
+	sb.WriteString("\n")
+
+	text := st.Prompt.Text
+	if st.Prompt.File == "" {
+		text = ""
+		if sf := b.Stages[name]; sf != nil {
+			text = sf.Body
+		}
+	}
+	if text != "" {
+		sb.WriteString(text + "\n\n")
+	}
+	for _, child := range slices.Sorted(maps.Keys(st.Stages)) {
+		renderStage(sb, b, child)
+	}
+}
