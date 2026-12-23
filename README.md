@@ -47,6 +47,22 @@ skipped 2:
   automation triage: no target. Set x-gh-aw.enabled: true to generate it, or x-target to name what runs it
 ```
 
+## Blueprint stages and gates
+
+By default one agent gets the whole blueprint as prompt text, and nothing enforces its gates. To run each stage as its own workflow, with real approvals:
+
+```yaml
+x-gh-aw:
+  split-stages: true
+```
+
+Each stage then uses its own worker's model, skills and permissions. A gate becomes a GitHub Actions workflow that waits for approval before the next stage starts.
+
+1. In Settings > Environments, create the environments that `compile` lists, such as `gate-plan-signoff`, and add required reviewers. The gate fails without them. Check that your GitHub plan has required reviewers for private repositories.
+2. To approve, open the waiting run. Its summary shows what the stage reported. Your approval comment goes to the next stage. Rejecting stops the work.
+
+A gate always asks, even if its `when` does not hold. It does not hold back what the stage itself produced, such as a comment or a draft pull request. See [`examples/gated-stages`](examples/gated-stages).
+
 ## OFS v0.2.0 → `gh-aw` Mapping
 
 | Open Factory Spec (v0.2.0) | GitHub Agentic Workflows (`gh-aw`) |
@@ -61,13 +77,13 @@ skipped 2:
 | `harness.auth` (`source: secret`, `secretName`) | `engine.env: { <API key variable>: ${{ secrets.<secretName> }} }` |
 | `workerRole` (`review`, `triage`, `implement`, `foreman`, ...) | Least-privilege `safe-outputs:` defaults (`protected-files: request-review`) |
 | `skills/` + `workers/<name>/skills/` | Bundled into prompt with OFS §4 precedence (worker overrides factory) |
-| `factory.yaml` `blueprint` + `stages/<name>.md` | Prompt text for one agent. Gates are not enforced, which warns |
+| `factory.yaml` `blueprint` + `stages/<name>.md` | Prompt text for one agent. Gates are not enforced, which warns. `x-gh-aw.split-stages` enforces them |
 | `runners/<name>.yaml` (`setupCommands`) | `steps:` |
 | `networkPolicy.allowedHosts` + remote `mcpServers` | `network: { allowed: [defaults, ...] }` |
 | `networkPolicy.deniedHosts` | `network: { blocked: [...] }` |
 | `mcpServers` (HTTP/HTTPS & stdio) | `mcp-servers:` |
 | `scorers/<slug>/scorer.md` (`--scorers`) | `.github/workflows/<prefix>scorer-<slug>.md` (`on: workflow_run` + `workflow_dispatch`) |
-| `x-gh-aw:` (valid OFS `^x-` extension) | Any `gh-aw` frontmatter key, merged over the compiled output. Compiler-only keys: `enabled`, `fork-guard`, `protected-files` |
+| `x-gh-aw:` (valid OFS `^x-` extension) | Any `gh-aw` frontmatter key, merged over the compiled output. Compiler-only keys: `enabled`, `split-stages`, `fork-guard`, `protected-files` |
 
 ## Lossy / Non-Native Features
 
