@@ -154,8 +154,21 @@ func TestGatedStagesExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, _ := compileFiles(t, b)
-	if len(files) != 4 {
-		t.Errorf("want 4 files, got %d", len(files))
+	if len(files) != 5 {
+		t.Errorf("want 5 files, got %d", len(files))
+	}
+	// Started by an issue, so the first stage must not be dispatched by the agent itself.
+	if got := dispatchTargets(t, files["issue-to-pr.md"]); !slices.Equal(got, []string{"issue-to-pr-start"}) {
+		t.Errorf("issue-to-pr.md may start %v", got)
+	}
+	start := files["issue-to-pr-start.yml"]
+	for _, want := range []string{"issue-to-pr-${{ inputs.next }}.lock.yml", "- plan"} {
+		if !strings.Contains(start, want) {
+			t.Errorf("start workflow is missing %q:\n%s", want, start)
+		}
+	}
+	if strings.Contains(start, "aw_context") {
+		t.Error("the start workflow must not accept aw_context")
 	}
 	ghAwCompile(t, files)
 }

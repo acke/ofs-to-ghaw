@@ -21,7 +21,7 @@ safe-outputs:
     max: 1
     target-ref: ${{ github.event.repository.default_branch }}
     workflows:
-      - issue-to-pr-plan
+      - issue-to-pr-start
   noop:
     report-as-issue: false
   report-failed-jobs: false
@@ -66,8 +66,8 @@ Route work to the right stage.
 
 Do not do the work of the stages yourself. Gather what the first stage needs, then start it. If the trigger needs no work, do not start anything.
 
-When this is done, take the first option that applies:
+When this is done, start workflow `issue-to-pr-start` once, with `next` set to the first option that applies:
 
-- Start workflow `issue-to-pr-plan` once.
+- `plan`
 
 The next run sees nothing from this one except `context`. Put everything it needs there, including issue or pull request numbers and any approval answers you were given.
