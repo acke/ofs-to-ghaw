@@ -18,6 +18,7 @@ import (
 //	<automation>.md               reacts to the trigger and starts the first stage
 //	<automation>-<stage>.md       runs one stage as that stage's worker
 //	<automation>-<stage>-gate.yml waits for approval, then starts the chosen stage
+//	<automation>-start.yml        starts the first stage, only for issue triggers
 //
 // A gated stage's agent may only start the gate, so it cannot skip the approval.
 
@@ -73,11 +74,20 @@ func planRuns(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) ([]workflow
 	}
 
 	first := &handoff{}
-	first.direct(base, &ofs.BlueprintStage{To: bp.Start.To})
+	var plain []GeneratedFile
+	if slices.ContainsFunc(a.Triggers, func(t ofs.Trigger) bool { return strings.HasPrefix(t.Event, "issue_") }) {
+		start, err := compileStart(base, title, bp.Start.To)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		plain = append(plain, start)
+		first.relayed(strings.TrimSuffix(start.RelPath, ".yml"), bp.Start.To)
+	} else {
+		first.direct(base, &ofs.BlueprintStage{To: bp.Start.To})
+	}
 	first.text = "Do not do the work of the stages yourself. Gather what the first stage needs, then start it. " +
 		"If the trigger needs no work, do not start anything.\n\n" + first.text
 	runs := []workflowRun{{a, first}}
-	var gates []GeneratedFile
 	var diags []Diagnostic
 
 	var order []string
@@ -113,7 +123,7 @@ func planRuns(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) ([]workflow
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			gates = append(gates, gate)
+			plain = append(plain, gate)
 			next.gated(strings.TrimSuffix(gate.RelPath, ".yml"), st)
 			diags = append(diags, Diagnostic{Level: "info", Source: a.Slug, Message: fmt.Sprintf(
 				"stage %s waits for approval: create GitHub environment(s) %s with required reviewers. The gate fails without them", name, strings.Join(envs, ", "))})
@@ -132,7 +142,7 @@ func planRuns(b *ofs.FactoryBundle, a *ofs.Automation, opts Options) ([]workflow
 		diags = append(diags, Diagnostic{Level: "warning", Source: a.Slug, Message: fmt.Sprintf(
 			"stages can loop through %s with no gate, and nothing limits how many times; add a gate or set x-gh-aw.max-daily-ai-credits", loop)})
 	}
-	return runs, gates, diags, nil
+	return runs, plain, diags, nil
 }
 
 // ungatedLoop returns a stage that can reach itself without passing a gate, or "".
@@ -178,15 +188,29 @@ func (h *handoff) direct(base string, st *ofs.BlueprintStage) {
 	h.text = strings.TrimSpace(sb.String())
 }
 
+// relayed starts the first stage through a plain workflow.
+func (h *handoff) relayed(relay string, edges ofs.BlueprintEdges) {
+	h.targets = []string{relay}
+	h.text = fmt.Sprintf("When this is done, start workflow `%s` once, with `next` set to the first option that applies:\n\n%s",
+		relay, strings.TrimSpace(options(edges)))
+}
+
+// options lists the stages an agent can pass as `next`.
+func options(edges ofs.BlueprintEdges) string {
+	var sb strings.Builder
+	for _, edge := range edges {
+		fmt.Fprintf(&sb, "- %s`%s`\n", condition(edge), edge.Stage)
+	}
+	return sb.String()
+}
+
 // gated sends every outcome through the gate workflow.
 func (h *handoff) gated(gate string, st *ofs.BlueprintStage) {
 	h.targets = []string{gate}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "A person must approve before anything continues. When the stage is done, start workflow `%s` once, "+
 		"with `next` set to the first option that applies:\n\n", gate)
-	for _, edge := range st.To {
-		fmt.Fprintf(&sb, "- %s`%s`\n", condition(edge), edge.Stage)
-	}
+	sb.WriteString(options(st.To))
 	sb.WriteString("\nThe approver sees `context`, so say what you did and what you propose.")
 	h.text = sb.String()
 }
@@ -234,13 +258,6 @@ func (h *handoff) render(sb *strings.Builder, b *ofs.FactoryBundle, stage string
 // compileGate writes a plain GitHub Actions workflow, because approval needs no agent. It
 // has one job per gate, each waiting on its own GitHub environment.
 func compileGate(base, title, stage string, st *ofs.BlueprintStage) (GeneratedFile, []string, error) {
-	var options []string
-	for _, edge := range st.To {
-		if !slices.Contains(options, edge.Stage) {
-			options = append(options, edge.Stage)
-		}
-	}
-
 	var envs []string
 	var questions strings.Builder
 	jobs := map[string]any{}
@@ -302,19 +319,53 @@ func compileGate(base, title, stage string, st *ofs.BlueprintStage) (GeneratedFi
 		}},
 	}
 
+	gate, err := encodePlain(base+"-"+stage+"-gate.yml", title+": approve "+stage, "Approve "+stage+", next ${{ inputs.next }}",
+		"Stage to start after approval", st.To, jobs)
+	return gate, envs, err
+}
+
+// compileStart writes a plain workflow that starts the first stage. gh-aw passes the issue's
+// status along when one agent workflow starts another, and the generated lock file then fails
+// with "A mapping was not expected" (seen with gh-aw v1.4.8). A plain workflow is not given it.
+func compileStart(base, title string, edges ofs.BlueprintEdges) (GeneratedFile, error) {
+	return encodePlain(base+"-start.yml", title+": start", "Start ${{ inputs.next }}", "Stage to start", edges, map[string]any{
+		"start": map[string]any{
+			"runs-on":     "ubuntu-latest",
+			"permissions": map[string]any{"actions": "write"},
+			"steps": []any{map[string]any{
+				"name": "Start the stage",
+				"env": map[string]any{
+					"GH_TOKEN": "${{ github.token }}",
+					"WORKFLOW": base + "-${{ inputs.next }}.lock.yml",
+					"CONTEXT":  "${{ inputs.context }}",
+				},
+				"run": `gh workflow run "$WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f context="$CONTEXT"`,
+			}},
+		},
+	})
+}
+
+// encodePlain writes a GitHub Actions workflow that an agent starts with `next` and `context`.
+func encodePlain(file, name, runName, nextDescription string, edges ofs.BlueprintEdges, jobs map[string]any) (GeneratedFile, error) {
+	var stages []string
+	for _, edge := range edges {
+		if !slices.Contains(stages, edge.Stage) {
+			stages = append(stages, edge.Stage)
+		}
+	}
 	var buf bytes.Buffer
 	buf.WriteString("# Generated by ofs-to-ghaw. Do not edit.\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	err := enc.Encode(map[string]any{
-		"name":     title + ": approve " + stage,
-		"run-name": "Approve " + stage + ", next ${{ inputs.next }}",
+		"name":     name,
+		"run-name": runName,
 		"on": map[string]any{"workflow_dispatch": map[string]any{"inputs": map[string]any{
 			"next": map[string]any{
-				"description": "Stage to start after approval",
+				"description": nextDescription,
 				"required":    true,
 				"type":        "choice",
-				"options":     options,
+				"options":     stages,
 			},
 			"context": contextInput,
 		}}},
@@ -322,7 +373,7 @@ func compileGate(base, title, stage string, st *ofs.BlueprintStage) (GeneratedFi
 		"jobs":        jobs,
 	})
 	if err != nil {
-		return GeneratedFile{}, nil, fmt.Errorf("encode gate for stage %s: %w", stage, err)
+		return GeneratedFile{}, fmt.Errorf("encode %s: %w", file, err)
 	}
-	return GeneratedFile{RelPath: base + "-" + stage + "-gate.yml", Content: buf.String()}, envs, nil
+	return GeneratedFile{RelPath: file, Content: buf.String()}, nil
 }
