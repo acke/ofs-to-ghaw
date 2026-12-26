@@ -30,6 +30,8 @@ ofs-to-ghaw compile --out .github/workflows --scorers ./examples/acme-factory
 ofs-to-ghaw compile --out .github/workflows --scorers --gh-aw-compile ./examples/acme-factory
 ```
 
+Print the CLI version with `ofs-to-ghaw version`.
+
 ## Choosing what to generate
 
 A factory can hold automations that other tools run, so nothing is generated until you opt in:
