@@ -9,9 +9,8 @@ import (
 
 // alternative is what one trigger contributes to an event that has a single filter block.
 type alternative struct {
-	trigger string // how the author can find it, for errors
-	guard   triggerGuard
-	when    map[string][]string // what the `if:` guard was built from, as the author wrote it
+	trigger string              // how the author can find it, for errors
+	when    map[string][]string // what the `if:` guard is rendered from, in normal form
 	filters map[string][]string // an absent key matches everything
 }
 
@@ -39,7 +38,7 @@ func mergeFilters(event string, alts []alternative) (map[string][]string, error)
 	}
 	var differ []string
 	for _, key := range []string{"type", "merged", "labels", "repos"} {
-		if differs(func(a alternative) []string { return a.when[key] }) {
+		if slices.ContainsFunc(kept, func(a alternative) bool { return !slices.Equal(a.when[key], first.when[key]) }) {
 			differ = append(differ, key)
 		}
 	}
@@ -89,8 +88,10 @@ func andList(items []string) string {
 
 // covers reports whether a fires whenever b does.
 func (a alternative) covers(b alternative) bool {
-	if a.guard.event != b.guard.event || !subset(a.guard.conds, b.guard.conds) {
-		return false
+	for key, values := range a.when {
+		if !slices.Equal(b.when[key], values) {
+			return false
+		}
 	}
 	for key, values := range a.filters {
 		other, ok := b.filters[key]

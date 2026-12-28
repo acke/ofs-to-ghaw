@@ -89,11 +89,13 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool, replaced ...string) Trig
 			issueAction, isIssue := issueActions[t.Event]
 
 			if repos, ok := stringSliceFilter(t.Filter, "repos"); ok {
+				repos = normalise(repos)
 				used["repos"] = true
 				when["repos"] = repos
 				g.conds = append(g.conds, anyOf("github.repository == '%s'", repos))
 			}
 			labels, labelKey := labelFilter(t.Filter)
+			labels = normalise(labels)
 
 			switch {
 			case isPR:
@@ -197,7 +199,7 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool, replaced ...string) Trig
 		}
 		guards = append(guards, g)
 		if event != "" {
-			alts[event] = append(alts[event], alternative{trigger: fmt.Sprintf("%d (%s)", i+1, t.Event), guard: g, when: when, filters: filters})
+			alts[event] = append(alts[event], alternative{trigger: fmt.Sprintf("%d (%s)", i+1, t.Event), when: when, filters: filters})
 		}
 	}
 
@@ -362,6 +364,11 @@ func stringSliceFilter(m map[string]any, key string) ([]string, bool) {
 	default:
 		return nil, false
 	}
+}
+
+// normalise returns values as a set, so that equal filters compare and render alike.
+func normalise(values []string) []string {
+	return slices.Compact(slices.Sorted(slices.Values(values)))
 }
 
 func appendUnique(list []string, val string) []string {

@@ -152,3 +152,27 @@
   - {provider: github, event: workflow_run_completed, filter: {workflows: [a]}}
   on: {workflow_run: {types: [completed], branches: [main], workflows: [a]}}
   warnings: 1
+- name: repos-reordered-next-to-paths
+  triggers:
+  - {provider: github, event: push, filter: {repos: [o/a, o/b], paths: [docs/**]}}
+  - {provider: github, event: push, filter: {repos: [o/b, o/a]}}
+  on: {push: {branches: ['**'], tags: ['**']}}
+  if: "${{ (github.event_name == 'push' && (github.repository == 'o/a' || github.repository == 'o/b')) || (github.event_name == 'push' && (github.repository == 'o/a' || github.repository == 'o/b')) }}"
+- name: repos-reordered-next-to-branches
+  triggers:
+  - {provider: github, event: push, filter: {repos: [o/a, o/b], branches: [main]}}
+  - {provider: github, event: push, filter: {repos: [o/b, o/a]}}
+  on: {push: {branches: ['**'], tags: ['**']}}
+  if: "${{ (github.event_name == 'push' && (github.repository == 'o/a' || github.repository == 'o/b')) || (github.event_name == 'push' && (github.repository == 'o/a' || github.repository == 'o/b')) }}"
+- name: repos-duplicated
+  triggers:
+  - {provider: github, event: push, filter: {repos: [o/a, o/a], paths: [docs/**]}}
+  - {provider: github, event: push, filter: {repos: [o/a]}}
+  on: {push: {branches: ['**'], tags: ['**']}}
+  if: "${{ (github.event_name == 'push' && github.repository == 'o/a') || (github.event_name == 'push' && github.repository == 'o/a') }}"
+- name: pr-labels-reordered
+  triggers:
+  - {provider: github, event: pull_request_opened, filter: {labels: [x, y], paths: [docs/**]}}
+  - {provider: github, event: pull_request_opened, filter: {labels: [y, x, y]}}
+  on: {pull_request: {types: [opened]}}
+  if: "${{ (github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && (contains(github.event.pull_request.labels.*.name, 'x') || contains(github.event.pull_request.labels.*.name, 'y'))) || (github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && (contains(github.event.pull_request.labels.*.name, 'x') || contains(github.event.pull_request.labels.*.name, 'y'))) }}"

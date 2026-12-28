@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -165,6 +166,26 @@ func eval(t *testing.T, x ast.Expr, e ghEvent) any {
 	return nil
 }
 
+// rewritten asks for the same as t with its lists reordered and repeated, and may then
+// drop one filter, so that equal lists written differently meet often.
+func rewritten(r *rand.Rand, t ofs.Trigger) ofs.Trigger {
+	f := map[string]any{}
+	for _, key := range slices.Sorted(maps.Keys(t.Filter)) {
+		v := slices.Clone(t.Filter[key].([]string))
+		if !slices.ContainsFunc(v, func(p string) bool { return strings.HasPrefix(p, "!") }) {
+			slices.Reverse(v)
+			if r.IntN(2) == 0 {
+				v = append(v, v[0])
+			}
+		}
+		f[key] = v
+	}
+	if r.IntN(2) == 0 {
+		delete(f, []string{"paths", "branches"}[r.IntN(2)])
+	}
+	return gh(t.Event, f)
+}
+
 func TestMergedTriggersFireExactlyWhenDeclared(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	pick := func(from ...string) string { return from[r.IntN(len(from))] }
@@ -174,7 +195,7 @@ func TestMergedTriggersFireExactlyWhenDeclared(t *testing.T) {
 		}
 	}
 	var events []ghEvent
-	for _, repo := range []string{"o/a", "o/b"} {
+	for _, repo := range []string{"o/a", "o/b", "o/c"} {
 		for _, path := range []string{"a/x", "a/y", "b/x"} {
 			for _, branch := range []string{"main", "dev", "release/1"} {
 				events = append(events, ghEvent{name: "push", branch: branch, path: path, repo: repo})
@@ -193,18 +214,23 @@ func TestMergedTriggersFireExactlyWhenDeclared(t *testing.T) {
 		}
 	}
 
-	paths := [][]string{{"a/**"}, {"b/**"}, {"a/**", "!a/y"}}
+	// Several entries, reordered and repeated: the same set must be treated as the same filter.
+	paths := [][]string{{"a/**"}, {"b/**"}, {"a/**", "b/**"}, {"b/**", "a/**", "b/**"}, {"a/**", "!a/y"}, {"a/**", "!a/y", "a/**"}}
+	repos := [][]string{{"o/a"}, {"o/b"}, {"o/a", "o/b"}, {"o/b", "o/a"}, {"o/a", "o/a"}}
+	labels := [][]string{{"bug"}, {"docs"}, {"bug", "docs"}, {"docs", "bug"}, {"bug", "bug"}}
+	workflows := [][]string{{"ci"}, {"lint"}, {"ci", "lint"}, {"lint", "ci"}, {"ci", "ci"}}
+	branches := [][]string{{"main"}, {"dev"}, {"main", "dev"}, {"dev", "main"}, {"main", "main"}}
 	compiledSets := 0
 	for set := range 1000 {
 		kind := pick("push", "pull_request", "workflow_run")
 		triggers := make([]ofs.Trigger, 1+r.IntN(3))
 		for i := range triggers {
 			f := map[string]any{}
-			list(f, "repos", []string{"o/a"}, []string{"o/b"})
+			list(f, "repos", repos...)
 			event := kind
 			switch kind {
 			case "push":
-				list(f, "branches", []string{"main"}, []string{"dev"}, []string{"release/**", "!release/1"})
+				list(f, "branches", append(branches, []string{"release/**", "!release/1"}, []string{"release/**", "!release/1", "release/**"})...)
 				list(f, "paths", paths...)
 			case "pull_request":
 				event = pick("pull_request_opened", "pull_request_closed", "pull_request_merged")
@@ -212,14 +238,17 @@ func TestMergedTriggersFireExactlyWhenDeclared(t *testing.T) {
 				// Labels on "labeled" alone, so that no condition needs contains().
 				if r.IntN(3) == 0 {
 					event = "pull_request_labeled"
-					f["labels"] = []string{pick("bug", "docs")}
+					f["labels"] = labels[r.IntN(len(labels))]
 				}
 			case "workflow_run":
 				event = "workflow_run_completed"
-				f["workflows"] = []string{pick("ci", "lint")}
-				list(f, "branches", []string{"main"}, []string{"dev"})
+				f["workflows"] = workflows[r.IntN(len(workflows))]
+				list(f, "branches", branches...)
 			}
 			triggers[i] = gh(event, f)
+			if i > 0 && r.IntN(2) == 0 {
+				triggers[i] = rewritten(r, triggers[i-1])
+			}
 		}
 		// A lone label trigger becomes label_command, which gh-aw matches itself.
 		if len(triggers) == 1 && triggers[0].Event == "pull_request_labeled" {
