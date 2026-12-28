@@ -1,12 +1,14 @@
 package compiler_test
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/acke/ofs-to-ghaw/internal/compiler"
 	"github.com/acke/ofs-to-ghaw/internal/ofs"
+	"gopkg.in/yaml.v3"
 )
 
 func gh(event string, filter map[string]any) ofs.Trigger {
@@ -151,6 +153,60 @@ func TestPushWithoutBranchFilterRunsOnEveryRef(t *testing.T) {
 	files := map[string]string{}
 	for _, f := range res.Files {
 		files[f.RelPath] = f.Content
+	}
+	ghAwCompile(t, files)
+}
+
+// testdata/trigger_cases.yaml is shared with ofs-to-ghaw-rs.
+func TestTriggerCases(t *testing.T) {
+	raw, err := os.ReadFile("testdata/trigger_cases.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name     string
+		Triggers []ofs.Trigger
+		On       map[string]any
+		If       string
+		Error    string
+		Warnings int
+	}
+	if err := yaml.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, tt := range cases {
+		t.Run(tt.Name, func(t *testing.T) {
+			res := compiler.CompileTriggers(&ofs.Automation{Slug: "a", Triggers: tt.Triggers}, true)
+			if tt.Error != "" {
+				if res.Err == nil || !strings.Contains(res.Err.Error(), tt.Error) {
+					t.Fatalf("want error with %q, got %v and on: %v", tt.Error, res.Err, res.On)
+				}
+				return
+			}
+			if res.Err != nil {
+				t.Fatal(res.Err)
+			}
+			out, err := yaml.Marshal(res.On)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var on map[string]any
+			if err := yaml.Unmarshal(out, &on); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(on, tt.On) {
+				t.Errorf("on: got %v, want %v", on, tt.On)
+			}
+			if res.IfExpr != tt.If {
+				t.Errorf("if:\n got %s\nwant %s", res.IfExpr, tt.If)
+			}
+			if len(res.Diagnostics) != tt.Warnings {
+				t.Errorf("want %d warnings, got %v", tt.Warnings, res.Diagnostics)
+			}
+			// gh aw accepts each result.
+			files[tt.Name+".md"] = "---\non:\n  " + strings.ReplaceAll(strings.TrimSpace(string(out)), "\n", "\n  ") + "\n---\nGo.\n"
+		})
 	}
 	ghAwCompile(t, files)
 }

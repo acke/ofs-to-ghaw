@@ -1,0 +1,108 @@
+# Several triggers in one automation. Keep identical in ofs-to-ghaw and ofs-to-ghaw-rs.
+# Each case has the triggers, then either the expected `on` (and `if`) or a part of the error.
+- name: unfiltered-push-first
+  triggers:
+  - {provider: github, event: push}
+  - {provider: github, event: push, filter: {branches: [main]}}
+  on: {push: {branches: ['**'], tags: ['**']}}
+- name: unfiltered-push-last
+  triggers:
+  - {provider: github, event: push, filter: {branches: [main]}}
+  - {provider: github, event: push}
+  on: {push: {branches: ['**'], tags: ['**']}}
+- name: push-branches-join
+  triggers:
+  - {provider: github, event: push, filter: {branches: [main]}}
+  - {provider: github, event: push, filter: {branches: [dev]}}
+  on: {push: {branches: [main, dev]}}
+- name: push-paths-join
+  triggers:
+  - {provider: github, event: push, filter: {branches: [main], paths: [a/**]}}
+  - {provider: github, event: push, filter: {branches: [main], paths: [b/**]}}
+  on: {push: {branches: [main], paths: [a/**, b/**]}}
+- name: narrower-push-is-covered
+  triggers:
+  - {provider: github, event: push, filter: {branches: [main], paths: [a/**]}}
+  - {provider: github, event: push, filter: {branches: [main]}}
+  on: {push: {branches: [main]}}
+- name: push-branches-or-paths
+  triggers:
+  - {provider: github, event: push, filter: {branches: [main]}}
+  - {provider: github, event: push, filter: {paths: [a/**]}}
+  error: differ in branches and paths
+- name: push-branches-and-paths-differ
+  triggers:
+  - {provider: github, event: push, filter: {branches: [main], paths: [a/**]}}
+  - {provider: github, event: push, filter: {branches: [dev], paths: [b/**]}}
+  error: differ in branches and paths
+- name: push-negated-branches
+  triggers:
+  - {provider: github, event: push, filter: {branches: ['**', '!main']}}
+  - {provider: github, event: push, filter: {branches: [main]}}
+  error: negated
+- name: covered-repos-filter
+  triggers:
+  - {provider: github, event: push, filter: {repos: [a/b]}}
+  - {provider: github, event: push}
+  on: {push: {branches: ['**'], tags: ['**']}}
+  if: "${{ (github.event_name == 'push' && github.repository == 'a/b') || (github.event_name == 'push') }}"
+- name: push-repos-and-branches-differ
+  triggers:
+  - {provider: github, event: push, filter: {repos: [a/b], branches: [main]}}
+  - {provider: github, event: push, filter: {branches: [dev]}}
+  error: differ in if and branches
+- name: empty-branches
+  triggers:
+  - {provider: github, event: push, filter: {branches: ""}}
+  on: {push: {branches: ['**'], tags: ['**']}}
+  warnings: 1
+- name: unfiltered-pr
+  triggers:
+  - {provider: github, event: pull_request_opened, filter: {paths: [a/**]}}
+  - {provider: github, event: pull_request_opened}
+  on: {pull_request: {types: [opened]}}
+  if: "${{ (github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository) }}"
+- name: pr-paths-join
+  triggers:
+  - {provider: github, event: pull_request_opened, filter: {paths: [a/**]}}
+  - {provider: github, event: pull_request_opened, filter: {paths: [b/**]}}
+  on: {pull_request: {types: [opened], paths: [a/**, b/**]}}
+  if: "${{ (github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository) }}"
+- name: pr-types-same-paths
+  triggers:
+  - {provider: github, event: pull_request_opened, filter: {paths: [a/**]}}
+  - {provider: github, event: pull_request_synchronize, filter: {paths: [a/**]}}
+  on: {pull_request: {types: [opened, synchronize], paths: [a/**]}}
+  if: "${{ (github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.head.repo.full_name == github.repository) }}"
+- name: pr-types-and-paths-differ
+  triggers:
+  - {provider: github, event: pull_request_opened}
+  - {provider: github, event: pull_request_synchronize, filter: {paths: [a/**]}}
+  error: differ in if and paths
+- name: run-workflows-join
+  triggers:
+  - {provider: github, event: workflow_run_completed, filter: {workflows: [a]}}
+  - {provider: github, event: workflow_run_completed, filter: {workflows: [b]}}
+  on: {workflow_run: {types: [completed], branches: [main], workflows: [a, b]}}
+- name: run-default-branch-joins
+  triggers:
+  - {provider: github, event: workflow_run_completed, filter: {workflows: [a], branches: [dev]}}
+  - {provider: github, event: workflow_run_completed, filter: {workflows: [a]}}
+  on: {workflow_run: {types: [completed], branches: [dev, main], workflows: [a]}}
+- name: run-workflows-and-branches-differ
+  triggers:
+  - {provider: github, event: workflow_run_completed, filter: {workflows: [a], branches: [dev]}}
+  - {provider: github, event: workflow_run_completed, filter: {workflows: [b]}}
+  error: differ in branches and workflows
+- name: release-twice
+  triggers:
+  - {provider: github, event: release_published, filter: {repos: [a/b]}}
+  - {provider: github, event: release_published}
+  on: {release: {types: [published]}}
+  if: "${{ (github.event_name == 'release' && github.repository == 'a/b') || (github.event_name == 'release') }}"
+- name: comment-twice
+  triggers:
+  - {provider: github, event: issue_comment_created, filter: {label: x}}
+  - {provider: github, event: issue_comment_created, filter: {label: y}}
+  on: {issue_comment: {types: [created]}}
+  if: "${{ (github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'x')) || (github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'y')) }}"
