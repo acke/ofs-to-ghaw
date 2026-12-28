@@ -61,7 +61,8 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 		return res
 	}
 
-	var prTypes, issueTypes, dispatchTypes, prPaths []string
+	var prTypes, issueTypes, dispatchTypes []string
+	alts := map[string][]alternative{}
 	var schedules []map[string]any
 	// guards holds one entry per trigger: the event it fires on and its filter conditions.
 	var guards []triggerGuard
@@ -69,6 +70,16 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 	for _, t := range a.Triggers {
 		var g triggerGuard
 		used := map[string]bool{}
+		var event string // set for an event whose filters are merged across triggers
+		filters := map[string][]string{}
+		take := func(keys ...string) {
+			for _, key := range keys {
+				if v, ok := stringSliceFilter(t.Filter, key); ok {
+					used[key] = true
+					filters[key] = v
+				}
+			}
+		}
 
 		switch t.Provider {
 		case "github":
@@ -91,13 +102,8 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 				if t.Event == "pull_request_merged" {
 					g.conds = append(g.conds, "github.event.pull_request.merged == true")
 				}
-				paths, hasPaths := stringSliceFilter(t.Filter, "paths")
-				if hasPaths {
-					used["paths"] = true
-					for _, p := range paths {
-						prPaths = appendUnique(prPaths, p)
-					}
-				}
+				take("paths")
+				_, hasPaths := filters["paths"]
 				used[labelKey] = true
 				// A lone label trigger is gh-aw's idiomatic label_command.
 				if len(a.Triggers) == 1 && prAction == "labeled" && len(labels) > 0 && !hasPaths {
@@ -109,6 +115,7 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 					break
 				}
 				prTypes = appendUnique(prTypes, prAction)
+				event = "pull_request"
 				g.addLabels(labels, prAction, "github.event.pull_request")
 			case isIssue:
 				used[labelKey] = true
@@ -121,32 +128,16 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 				g.event = "github.event_name == 'issue_comment'"
 				g.addLabels(labels, "created", "github.event.issue")
 			case t.Event == "push":
-				cfg := map[string]any{}
-				for _, key := range []string{"branches", "paths"} {
-					if v, ok := stringSliceFilter(t.Filter, key); ok {
-						used[key] = true
-						cfg[key] = v
-					}
-				}
-				// gh-aw rejects a push with no ref filter. These match every ref, as an absent filter does.
-				if _, ok := cfg["branches"]; !ok {
-					cfg["branches"] = []string{"**"}
-					cfg["tags"] = []string{"**"}
-				}
-				res.On["push"] = cfg
+				event = "push"
+				take("branches", "paths")
 				g.event = "github.event_name == 'push'"
 			case t.Event == "release_published":
 				res.On["release"] = map[string]any{"types": []string{"published"}}
 				g.event = "github.event_name == 'release'"
 			case t.Event == "workflow_run_completed":
-				cfg := map[string]any{"types": []string{"completed"}, "branches": []string{"main"}}
-				for _, key := range []string{"workflows", "branches"} {
-					if v, ok := stringSliceFilter(t.Filter, key); ok {
-						used[key] = true
-						cfg[key] = v
-					}
-				}
-				res.On["workflow_run"] = cfg
+				event = "workflow_run"
+				filters["branches"] = []string{"main"}
+				take("workflows", "branches")
 				g.event = "github.event_name == 'workflow_run'"
 			default:
 				eventType := "github-" + sanitizeEvent(t.Event)
@@ -194,14 +185,34 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 			}
 		}
 		guards = append(guards, g)
+		if event != "" {
+			alts[event] = append(alts[event], alternative{guard: g, filters: filters})
+		}
 	}
 
-	if len(prTypes) > 0 {
-		pr := map[string]any{"types": prTypes}
-		if len(prPaths) > 0 {
-			pr["paths"] = prPaths
+	for _, event := range slices.Sorted(maps.Keys(alts)) {
+		merged, err := mergeFilters(event, alts[event])
+		if err != nil {
+			res.Err = err
+			return res
 		}
-		res.On["pull_request"] = pr
+		cfg := map[string]any{}
+		for key, values := range merged {
+			cfg[key] = values
+		}
+		switch event {
+		case "pull_request":
+			cfg["types"] = prTypes
+		case "workflow_run":
+			cfg["types"] = []string{"completed"}
+		case "push":
+			// gh-aw rejects a push with no ref filter. These match every ref, as an absent filter does.
+			if _, ok := cfg["branches"]; !ok {
+				cfg["branches"] = []string{"**"}
+				cfg["tags"] = []string{"**"}
+			}
+		}
+		res.On[event] = cfg
 	}
 	if len(issueTypes) > 0 {
 		res.On["issues"] = map[string]any{"types": issueTypes}
@@ -319,6 +330,9 @@ func stringSliceFilter(m map[string]any, key string) ([]string, bool) {
 	}
 	switch t := v.(type) {
 	case string:
+		if t == "" {
+			return nil, false
+		}
 		return []string{t}, true
 	case []any:
 		out := make([]string, 0, len(t))
