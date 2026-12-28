@@ -50,7 +50,7 @@
   triggers:
   - {provider: github, event: push, filter: {repos: [a/b], branches: [main]}}
   - {provider: github, event: push, filter: {branches: [dev]}}
-  error: differ in if and branches
+  error: differ in repos and branches
 - name: empty-branches
   triggers:
   - {provider: github, event: push, filter: {branches: ""}}
@@ -78,17 +78,19 @@
   triggers:
   - {provider: github, event: pull_request_opened}
   - {provider: github, event: pull_request_synchronize, filter: {paths: [a/**]}}
-  error: differ in if and paths
+  error: differ in type and paths
 - name: run-workflows-join
   triggers:
   - {provider: github, event: workflow_run_completed, filter: {workflows: [a]}}
   - {provider: github, event: workflow_run_completed, filter: {workflows: [b]}}
   on: {workflow_run: {types: [completed], branches: [main], workflows: [a, b]}}
+  warnings: 2
 - name: run-default-branch-joins
   triggers:
   - {provider: github, event: workflow_run_completed, filter: {workflows: [a], branches: [dev]}}
   - {provider: github, event: workflow_run_completed, filter: {workflows: [a]}}
   on: {workflow_run: {types: [completed], branches: [dev, main], workflows: [a]}}
+  warnings: 1
 - name: run-workflows-and-branches-differ
   triggers:
   - {provider: github, event: workflow_run_completed, filter: {workflows: [a], branches: [dev]}}
@@ -106,3 +108,47 @@
   - {provider: github, event: issue_comment_created, filter: {label: y}}
   on: {issue_comment: {types: [created]}}
   if: "${{ (github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'x')) || (github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'y')) }}"
+- name: lone-push-keeps-lists
+  triggers:
+  - {provider: github, event: push, filter: {branches: ['a/**', '!a/**', 'a/**'], paths: ['a/**', '!a/**', 'a/**']}}
+  on: {push: {branches: ['a/**', '!a/**', 'a/**'], paths: ['a/**', '!a/**', 'a/**']}}
+- name: lone-pr-keeps-paths
+  triggers:
+  - {provider: github, event: pull_request_opened, filter: {paths: ['a/**', '!a/**', 'a/**']}}
+  on: {pull_request: {types: [opened], paths: ['a/**', '!a/**', 'a/**']}}
+  if: "${{ github.event.pull_request.head.repo.full_name == github.repository }}"
+- name: same-lists-are-kept
+  triggers:
+  - {provider: github, event: push, filter: {branches: ['a/**', '!a/**', 'a/**']}}
+  - {provider: github, event: push, filter: {branches: ['a/**', '!a/**', 'a/**']}}
+  on: {push: {branches: ['a/**', '!a/**', 'a/**']}}
+- name: error-names-the-triggers
+  triggers:
+  - {provider: github, event: push, filter: {branches: [main]}}
+  - {provider: github, event: push, filter: {paths: [a/**]}}
+  error: "triggers 1 (push) and 2 (push) differ in branches and paths"
+- name: error-offers-ways-out
+  triggers:
+  - {provider: github, event: push, filter: {branches: [main]}}
+  - {provider: github, event: push, filter: {paths: [a/**]}}
+  error: "set x-gh-aw.on.push, or split them into separate automations (an event that matches several of them then starts several runs)"
+- name: pr-labels-and-paths-differ
+  triggers:
+  - {provider: github, event: pull_request_opened, filter: {labels: [x]}}
+  - {provider: github, event: pull_request_opened, filter: {paths: [a/**]}}
+  error: "differ in labels and paths"
+- name: pr-merged-and-paths-differ
+  triggers:
+  - {provider: github, event: pull_request_closed, filter: {paths: [a/**]}}
+  - {provider: github, event: pull_request_merged, filter: {paths: [b/**]}}
+  error: "differ in merged and paths"
+- name: run-unnamed-next-to-named
+  triggers:
+  - {provider: github, event: workflow_run_completed, filter: {workflows: [a], branches: [main]}}
+  - {provider: github, event: workflow_run_completed, filter: {branches: [main]}}
+  error: "trigger 2 (workflow_run_completed) has no filter.workflows"
+- name: run-without-branches-warns
+  triggers:
+  - {provider: github, event: workflow_run_completed, filter: {workflows: [a]}}
+  on: {workflow_run: {types: [completed], branches: [main], workflows: [a]}}
+  warnings: 1

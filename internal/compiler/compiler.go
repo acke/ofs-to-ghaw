@@ -203,11 +203,12 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, next *handoff, o
 		return GeneratedFile{}, "", nil, err
 	}
 
-	trig := CompileTriggers(a, forkGuard)
+	stage := next != nil && next.stage
+	trig := CompileTriggers(a, forkGuard, replacedEvents(eff.XGhAw, stage)...)
 	if trig.Err != nil {
 		return GeneratedFile{}, "", nil, trig.Err
 	}
-	if next != nil && next.stage {
+	if stage {
 		trig.On = map[string]any{"workflow_dispatch": map[string]any{"inputs": map[string]any{"context": contextInput}}}
 	}
 	diags = append(diags, trig.Diagnostics...)
@@ -296,6 +297,23 @@ func compileAutomation(b *ofs.FactoryBundle, a *ofs.Automation, next *handoff, o
 		RelPath: fileName,
 		Content: content,
 	}, wfName, diags, nil
+}
+
+// replacedEvents lists the merged trigger events whose compiled block is discarded:
+// a stage runs on dispatch only, and x-gh-aw.on replaces a block per event, or all of `on`.
+func replacedEvents(ext map[string]any, stage bool) []string {
+	all := []string{"pull_request", "push", "workflow_run"}
+	on, set := ext["on"]
+	if stage {
+		return all
+	}
+	if !set {
+		return nil
+	}
+	if m, ok := on.(map[string]any); ok {
+		return slices.DeleteFunc(all, func(event string) bool { _, ok := m[event]; return !ok })
+	}
+	return all
 }
 
 // applyExtension overlays x-gh-aw on the compiled frontmatter. CompileEngine has

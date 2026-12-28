@@ -50,7 +50,8 @@ var cronShorthand = map[string]string{
 }
 
 // CompileTriggers translates OFS automation triggers into gh-aw `on:` + root `if:`.
-func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
+// The caller overwrites the blocks of the replaced events, so their triggers need not be combined.
+func CompileTriggers(a *ofs.Automation, forkGuard bool, replaced ...string) TriggerResult {
 	res := TriggerResult{On: make(map[string]any)}
 	warn := func(format string, args ...any) {
 		res.Diagnostics = append(res.Diagnostics, Diagnostic{Level: "warning", Source: a.Slug, Message: fmt.Sprintf(format, args...)})
@@ -67,7 +68,8 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 	// guards holds one entry per trigger: the event it fires on and its filter conditions.
 	var guards []triggerGuard
 
-	for _, t := range a.Triggers {
+	for i, t := range a.Triggers {
+		when := map[string][]string{}
 		var g triggerGuard
 		used := map[string]bool{}
 		var event string // set for an event whose filters are merged across triggers
@@ -88,6 +90,7 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 
 			if repos, ok := stringSliceFilter(t.Filter, "repos"); ok {
 				used["repos"] = true
+				when["repos"] = repos
 				g.conds = append(g.conds, anyOf("github.repository == '%s'", repos))
 			}
 			labels, labelKey := labelFilter(t.Filter)
@@ -95,12 +98,14 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 			switch {
 			case isPR:
 				res.IsPRTrigger = true
+				when["type"] = []string{prAction}
 				g.event = "github.event_name == 'pull_request' && github.event.action == '" + prAction + "'"
 				if forkGuard {
 					g.conds = append(g.conds, sameRepoPR)
 				}
 				if t.Event == "pull_request_merged" {
 					g.conds = append(g.conds, "github.event.pull_request.merged == true")
+					when["merged"] = []string{"true"}
 				}
 				take("paths")
 				_, hasPaths := filters["paths"]
@@ -116,6 +121,9 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 				}
 				prTypes = appendUnique(prTypes, prAction)
 				event = "pull_request"
+				if len(labels) > 0 {
+					when["labels"] = labels
+				}
 				g.addLabels(labels, prAction, "github.event.pull_request")
 			case isIssue:
 				used[labelKey] = true
@@ -139,6 +147,9 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 				filters["branches"] = []string{"main"}
 				take("workflows", "branches")
 				g.event = "github.event_name == 'workflow_run'"
+				if _, ok := stringSliceFilter(t.Filter, "branches"); !ok && !slices.Contains(replaced, event) {
+					warn("trigger %s/%s: no filter.branches, so it only runs for runs on main; name other branches in filter.branches, such as [main, \"release/**\"] (gh-aw rejects a wildcard-only list)", t.Provider, t.Event)
+				}
 			default:
 				eventType := "github-" + sanitizeEvent(t.Event)
 				dispatchTypes = appendUnique(dispatchTypes, eventType)
@@ -186,11 +197,15 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 		}
 		guards = append(guards, g)
 		if event != "" {
-			alts[event] = append(alts[event], alternative{guard: g, filters: filters})
+			alts[event] = append(alts[event], alternative{trigger: fmt.Sprintf("%d (%s)", i+1, t.Event), guard: g, when: when, filters: filters})
 		}
 	}
 
 	for _, event := range slices.Sorted(maps.Keys(alts)) {
+		if slices.Contains(replaced, event) {
+			res.On[event] = map[string]any{}
+			continue
+		}
 		merged, err := mergeFilters(event, alts[event])
 		if err != nil {
 			res.Err = err
