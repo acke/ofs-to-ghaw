@@ -36,6 +36,7 @@ Compiler from [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-fa
 - An automation with `stage` gets that stage only, and runs as the stage's worker.
 - `runners/<name>.yaml` (`setupCommands` → `steps`; a non-Linux `platform.os` is an error unless `x-gh-aw.runs-on` is set, because `gh-aw` only runs on Linux; other runner fields warn).
 - Trigger `filter`: `repos` (all GitHub events), `label` / `labels` / `labels.in` (PR, issue, comment), `paths` (PR, push), `branches` (push, workflow run), `workflows` (workflow run), `webhook`. Any other filter warns. Filters apply per trigger: one trigger's filter never blocks another.
+- A `push` trigger without `filter.branches` compiles to `branches: ["**"]` and `tags: ["**"]`, so it still runs on every ref. `gh-aw` rejects a `push` with no ref filter.
 - `schedule.cron`: five fields, or a shorthand such as `@daily`, which is expanded. `@every` is an error.
 - An empty `networkPolicy: {}` compiles to `network: {}`, plus the hosts of remote MCP servers.
 - `networkPolicy.allowedHosts` → `network.allowed`, `deniedHosts` → `network.blocked`.

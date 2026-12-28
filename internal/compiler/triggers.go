@@ -128,6 +128,11 @@ func CompileTriggers(a *ofs.Automation, forkGuard bool) TriggerResult {
 						cfg[key] = v
 					}
 				}
+				// gh-aw rejects a push with no ref filter. These match every ref, as an absent filter does.
+				if _, ok := cfg["branches"]; !ok {
+					cfg["branches"] = []string{"**"}
+					cfg["tags"] = []string{"**"}
+				}
 				res.On["push"] = cfg
 				g.event = "github.event_name == 'push'"
 			case t.Event == "release_published":
