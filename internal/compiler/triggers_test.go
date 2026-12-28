@@ -28,7 +28,7 @@ func TestTriggerGuards(t *testing.T) {
 		{"spec labels.in", []ofs.Trigger{gh("issue_labeled", map[string]any{"labels": in("x")})}, false, "${{ " + labeledX + " }}"},
 		{"label shorthand", []ofs.Trigger{gh("issue_labeled", map[string]any{"label": "x"})}, false, "${{ " + labeledX + " }}"},
 		{"several labels", []ofs.Trigger{gh("issue_labeled", map[string]any{"labels": in("x", "it's")})}, false,
-			"${{ (" + labeledX + " || github.event.label.name == 'it''s') }}"},
+			"${{ (github.event.label.name == 'it''s' || " + labeledX + ") }}"},
 		{"repos and labels", []ofs.Trigger{gh("issue_labeled", map[string]any{"repos": []any{"a/b"}, "labels": in("x")})}, false,
 			"${{ github.repository == 'a/b' && " + labeledX + " }}"},
 		{"label already present", []ofs.Trigger{gh("pull_request_opened", map[string]any{"labels": in("x")})}, false,
