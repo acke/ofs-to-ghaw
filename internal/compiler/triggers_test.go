@@ -115,3 +115,42 @@ func TestDeniedHostsAndUnmappedSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestPushWithoutBranchFilterRunsOnEveryRef(t *testing.T) {
+	everyRef := []string{"**"}
+	cases := map[string]struct {
+		filter map[string]any
+		want   map[string]any
+	}{
+		"unfiltered": {nil, map[string]any{"branches": everyRef, "tags": everyRef}},
+		"paths":      {map[string]any{"paths": []any{"src/**"}}, map[string]any{"branches": everyRef, "tags": everyRef, "paths": []string{"src/**"}}},
+		"branches":   {map[string]any{"branches": []any{"main"}}, map[string]any{"branches": []string{"main"}}},
+	}
+	bundle := &ofs.FactoryBundle{
+		Factory: ofs.Factory{
+			SchemaVersion: "0.2.0",
+			Name:          "f",
+			Repositories:  []ofs.Repository{{Owner: "a", Name: "b"}},
+			XGhAw:         map[string]any{"enabled": true},
+		},
+		Workers:     map[string]*ofs.Worker{"foreman": {Slug: "foreman", WorkerRole: "foreman"}},
+		Automations: map[string]*ofs.Automation{},
+	}
+	for name, tt := range cases {
+		triggers := []ofs.Trigger{gh("push", tt.filter)}
+		if got := compiler.CompileTriggers(&ofs.Automation{Triggers: triggers}, true).On["push"]; !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: on.push = %v, want %v", name, got, tt.want)
+		}
+		bundle.Automations[name] = &ofs.Automation{Slug: name, Triggers: triggers}
+	}
+
+	res, err := compiler.Compile(bundle, compiler.Options{DefaultEngine: "claude"})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	files := map[string]string{}
+	for _, f := range res.Files {
+		files[f.RelPath] = f.Content
+	}
+	ghAwCompile(t, files)
+}

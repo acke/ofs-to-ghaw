@@ -272,7 +272,7 @@ func TestExtensionPassthrough(t *testing.T) {
 	}
 	wf, scorer := res.Files[0].Content, res.Files[1].Content
 	for _, want := range []string{
-		"some-future-key: kept", "echo setup", "echo extra", "reaction: eyes", "push: {}",
+		"some-future-key: kept", "echo setup", "echo extra", "reaction: eyes", "push:\n    branches:\n      - '**'",
 		"allowed-input: true", "ok.example.com", "actions: read", "contents: read", "- `go.mod`",
 	} {
 		if !strings.Contains(wf, want) {
