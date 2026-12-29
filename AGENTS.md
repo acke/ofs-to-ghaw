@@ -63,15 +63,15 @@ Compiler from [Open Factory Spec (v0.2.0)](https://github.com/warpdotdev/open-fa
 - `examples/acme-factory/` — complete OFS v0.2.0 example verified end-to-end with `gh aw compile`.
 
 ## Before you push
-When asked to push or open a PR, first review everything that would go out, against the target branch.
-Check:
-- Performance: repeated calls, growing loops, blocking work, missing limits or timeouts. Use the repo's performance tool if it has one.
-- Security: input handling, permissions, secrets, new endpoints.
-- Docs: is anything now wrong or missing?
-- Observability: can someone tell in production whether it works (errors, logs, metrics, analytics)?
-- Test spec: how to test it, in which environment, with what special setup (for example VDC).
-- PR split: can a part ship or be reverted on its own?
-- Feature flag: should this be behind one?
+When asked to push or open a PR (drafts too), first review what would go out, against the target branch:
+- Performance: find which performance tool applies and run it. With none, look for growing loops, repeated calls, missing limits.
+- Security: review input handling, permissions, secrets, new endpoints.
+- Docs: what is now wrong or missing? Offer to update it.
+- Observability: which logs, metrics or errors are needed to see in production that it works?
+- Tests: what to run, in which environments, with what config (VDC for example). Offer to write the test spec.
+- PR split: can it be smaller PRs, by environment or change type?
+- Feature flag: should it be behind one?
+Read past the diff: what the change relies on (permissions, wiring, config, docs) and what it does to what already exists.
+Report only what is relevant or missing, one line each: the file, what goes wrong, what to do. No passed or N/A lines.
+Ask whether to address it before you push. If nothing is missing, push. Add no checklist to the PR.
 Follow this repo's own rules for PRs, testing and deployment.
-Report only what matters or is missing, one line each, with the file. Do not list what passed.
-Then ask whether to fix first or push as is. If you found nothing, say so in one line and push.
